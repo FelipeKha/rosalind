@@ -29,6 +29,31 @@ This starts:
 | PostgreSQL | `localhost:5432`    |
 | SeaweedFS  | `localhost:8333` (S3 API) |
 
+## Local email server (development)
+
+A separate, self-contained Stalwart + Roundcube stack lives in
+[`email-server/`](email-server/) and [`roundcube/`](roundcube/). It owns its own
+PostgreSQL and SeaweedFS services and does not touch the main Rosalind
+PostgreSQL or SeaweedFS volumes.
+
+```bash
+just mail-up            # provisions on first run, then starts Alice and Bob
+just roundcube-up       # starts the webmail UI
+just mail-smoke         # sends self and cross-profile test messages
+just roundcube-smoke    # verifies both profiles can log in through Roundcube
+```
+
+Open <http://localhost:8081> and sign in as either local profile:
+
+| Profile | Login | Password (local default) |
+|---|---|---|
+| Alice | `alice@alice.rosalind.test` | `alice-dev-password` |
+| Bob | `bob@bob.rosalind.test` | `bob-dev-password` |
+
+Each profile has its own Stalwart instance, PostgreSQL database and SeaweedFS
+bucket. See [`email-server/README.md`](email-server/README.md) and
+[`roundcube/README.md`](roundcube/README.md) before changing the stack.
+
 ## Run the backend
 
 ```bash

@@ -1,213 +1,152 @@
-# Email Server Architecture — Version 2
+# Local Email Server Architecture — Version 1
 
 **Environment:** MacBook Pro M2 · macOS · Docker Compose  
-**Status:** Agreed baseline architecture  
-**Deployment decision:** One Stalwart instance per user, with a dedicated PostgreSQL database and dedicated S3 bucket for each user.
+**Status:** Implemented baseline for local development
 
-## 1. Architectural decision
+## Decisions
 
-Each user receives an independent email environment. The environment contains:
+- **One Stalwart instance per profile.** Stalwart's data store is configured per
+  server process, so per-user databases require per-user Stalwart processes.
+  The email-server sub-project launches one instance per profile.
+- **Each profile owns its authoritative mail data.** Profile A uses
+  `stalwart_alice` in PostgreSQL and the `stalwart-alice` SeaweedFS bucket;
+  profile B uses `stalwart_bob` and `stalwart-bob`.
+- **One Roundcube login.** Roundcube's built-in `virtuser_query` plugin maps a
+  full email login to the correct Stalwart instance. Roundcube's PostgreSQL
+  database stores only UI state, not mailbox contents.
+- **Self-contained sub-projects.** `email-server/` and `roundcube/` own their
+  PostgreSQL/SeaweedFS services and share only the external `rosalind-mail`
+  Docker network.
+- **External mail is postponed.** Inbound/outbound internet mail and public TLS
+  are deliberately out of scope for v1.
 
-- One Stalwart server process/container.
-- One dedicated PostgreSQL database used by that Stalwart instance.
-- One dedicated S3 bucket for that user's raw email messages and attachments.
-- An independent Stalwart configuration and credentials.
-
-The Stalwart process is the storage-isolation boundary because Stalwart's data-store and blob-store backends are configured for the server process, not selected dynamically for each mailbox. A single Stalwart instance will therefore not route different users to different PostgreSQL databases or S3 buckets.
-
-This does **not** require one physical machine or virtual machine per user. In a multi-user deployment, multiple Stalwart containers may run on shared compute infrastructure. A PostgreSQL server may host multiple independent per-user databases, and a shared SeaweedFS cluster may provide separate per-user buckets. Each Stalwart instance is configured to access only its assigned database and bucket.
-
-The initial local implementation remains a single-user Docker Compose deployment. It is one instance of the per-user environment model, not a different architecture.
-
-## 2. Local single-user architecture
-
-The first implementation runs one complete email environment locally.
+## Architecture diagram
 
 ```mermaid
 flowchart TB
     subgraph MAC["MacBook Pro M2 · macOS"]
-        subgraph DOCKER["Docker Compose network"]
-            subgraph PRESENTATION["Presentation layer"]
-                USER["Web browser"]
-                RC["Roundcube<br/>Webmail · PHP"]
-                USER -->|"HTTP · localhost"| RC
-            end
+        subgraph EMAILPROJECT["email-server sub-project"]
+            PG[("PostgreSQL 18")]
+            PG_A[("stalwart_alice")]
+            PG_B[("stalwart_bob")]
+            S3[("SeaweedFS S3")]
+            B_A[("stalwart-alice")]
+            B_B[("stalwart-bob")]
+            A["Stalwart · Alice"]
+            B["Stalwart · Bob"]
 
-            subgraph EMAIL["Per-user email environment"]
-                ST["Stalwart instance<br/>SMTP · IMAP"]
-                RC -->|"IMAP"| ST
-                RC -->|"SMTP submission"| ST
-            end
-
-            subgraph DATABASE["Database layer"]
-                PG[("PostgreSQL server")]
-                STDB[("Dedicated Stalwart database<br/>User's mailbox metadata and state")]
-                RCDB[("Roundcube database<br/>Preferences · Contacts · Sessions")]
-                PG --- STDB
-                PG --- RCDB
-                ST -->|"Structured data"| STDB
-                RC -->|"Application data"| RCDB
-            end
-
-            subgraph STORAGE["Object storage layer"]
-                S3["SeaweedFS S3 Gateway"]
-                FILER["SeaweedFS Filer"]
-                MASTER["SeaweedFS Master"]
-                VOLUME["SeaweedFS Volume Server"]
-                ST -->|"S3 API · User's bucket"| S3
-                S3 --> FILER
-                FILER --> VOLUME
-                FILER <-->|"Volume allocation"| MASTER
-                MASTER -.->|"Manages"| VOLUME
-            end
+            PG --- PG_A
+            PG --- PG_B
+            S3 --- B_A
+            S3 --- B_B
+            A --> PG_A
+            A --> B_A
+            B --> PG_B
+            B --> B_B
         end
 
-        subgraph PERSISTENCE["Persistent Docker volumes"]
-            P1[("PostgreSQL data")]
-            P2[("SeaweedFS data")]
-            P3[("Stalwart configuration and secrets")]
-            P4[("Roundcube configuration")]
+        subgraph RC["roundcube sub-project"]
+            RCDB[("Roundcube PostgreSQL<br/>UI state + login → host map")]
+            RCUI["Roundcube<br/>one login page"]
+            RCUI --> RCDB
         end
 
-        PG --- P1
-        VOLUME --- P2
-        ST --- P3
-        RC --- P4
+        USER["Web browser"] -->|"HTTP · localhost:8081"| RCUI
+        RCUI -->|"IMAP · SMTP"| A
+        RCUI -->|"IMAP · SMTP"| B
+        A <-->|"SMTP relay · local profiles"| B
     end
 
-    EXTERNAL["External mail servers"]
-    ST -.->|"SMTP · Future external delivery"| EXTERNAL
-    EXTERNAL -.->|"SMTP · Future inbound delivery"| ST
+    EXTERNAL["External mail servers"] -.->|"Future"| A
+    A -.->|"Future"| EXTERNAL
 ```
 
-## 3. Component responsibilities
+## Component responsibilities
 
 | Component | Responsibility |
 |---|---|
-| Roundcube | Browser-based email interface. It accesses mail through IMAP/SMTP and is not the authoritative mailbox store. |
-| Stalwart | Email server, IMAP, SMTP and mailbox management. Each user has a separate Stalwart process/container. |
-| PostgreSQL | Structured persistence. Each Stalwart instance has its own PostgreSQL database. Roundcube application data is stored separately from Stalwart data. |
-| SeaweedFS | S3-compatible object storage for raw MIME messages and attachments. Each user has a dedicated bucket. |
-| Docker Compose | Runs the local single-user environment and its internal network. |
+| Stalwart (per profile) | Mail server: IMAP, SMTP submission, mailbox management |
+| PostgreSQL (email stack) | One database per profile: accounts, mailboxes, metadata, indexes |
+| SeaweedFS (email stack) | One bucket per profile: raw MIME messages and attachments |
+| Roundcube | Browser webmail, one login page, routed per profile |
+| Roundcube PostgreSQL | Preferences, identities, sessions, login → IMAP host mapping |
+| Docker Compose | Container orchestration and the shared `rosalind-mail` network |
 
-## 4. Per-user storage organisation
+## Storage organisation
 
-The logical storage allocation for each user is:
+| Storage | Contents |
+|---|---|
+| PostgreSQL — `stalwart_alice` | Alice's accounts, mailbox metadata and indexes |
+| PostgreSQL — `stalwart_bob` | Bob's accounts, mailbox metadata and indexes |
+| SeaweedFS — `stalwart-alice` | Alice's raw messages and attachments |
+| SeaweedFS — `stalwart-bob` | Bob's raw messages and attachments |
+| Roundcube PostgreSQL — `roundcube` | Webmail UI state and `mail_accounts` routing table |
 
-| Storage resource | Contents | Isolation boundary |
-|---|---|---|
-| PostgreSQL database, e.g. `stalwart_<user>` | Stalwart accounts, mailbox metadata, message state and other structured data | Dedicated database and credentials per user |
-| S3 bucket, e.g. `stalwart-mail-<user>` | Original email messages and attachments | Dedicated bucket and credentials per user |
-| Stalwart configuration | Data-store and blob-store configuration, server settings and secrets | Dedicated configuration per Stalwart instance |
-| Roundcube database, e.g. `roundcube_<user>` | Preferences, contacts and sessions | Separate from the Stalwart database; per-user in the isolated deployment model |
+Moving a profile's data to another host later means updating only that profile's
+`config/<profile>/config.json` and migrating its database/bucket. The other
+profile is unaffected.
 
-A shared PostgreSQL server may host multiple per-user databases. A shared SeaweedFS cluster may host multiple per-user buckets. Sharing the underlying infrastructure does not mean sharing a database or bucket.
+## Provisioning
 
-Each Stalwart instance must be configured with credentials scoped to its own database and bucket. It must not be given credentials that allow it to access another user's storage. Where stronger infrastructure isolation is required, the database server or object-storage deployment can also be dedicated to that user.
+Stalwart v1 stores almost all configuration in its data store. On the first run
+the email-server sub-project:
 
-The database and bucket are separate persistence systems. Backups and restores must account for both, as well as the Stalwart configuration required to reconnect them.
+1. Starts PostgreSQL and SeaweedFS and creates both buckets.
+2. Starts both Stalwart instances in recovery mode.
+3. Applies `provisioning/<profile>.ndjson` with `stalwart-cli`:
+   domain, S3 blob store, search store, listeners, administrator and profile
+   user, and the cross-profile SMTP relay route.
+4. Stops recovery mode and starts the normal instances.
 
-## 5. Multi-user deployment model
+Plans are rendered from `provisioning/*.ndjson.tmpl` using `.env` values.
+Re-running provisioning is idempotent: it upserts domains and accounts by
+natural key and updates singleton objects in place.
 
-The production deployment model repeats the per-user environment. Multiple environments can run on shared compute hosts; a separate VM or physical server per user is not required.
+## Login routing
 
-```mermaid
-flowchart TB
-    CP["Rosalind control plane / environment registry"]
-    CP --> REG["User-to-environment mapping"]
+| Login | IMAP/SMTP backend |
+|---|---|
+| `alice@alice.rosalind.test` | `mail-alice` |
+| `bob@bob.rosalind.test` | `mail-bob` |
 
-    subgraph COMPUTE["Shared compute infrastructure"]
-        ST_A["Stalwart container A"]
-        ST_B["Stalwart container B"]
-        ST_C["Stalwart container C"]
-    end
+Roundcube resolves the host through `virtuser_query` against the
+`mail_accounts` table. SMTP uses `%h`, so submission follows the same profile.
 
-    subgraph PG["PostgreSQL infrastructure"]
-        DB_A[("Database A")]
-        DB_B[("Database B")]
-        DB_C[("Database C")]
-    end
+## Network and ports
 
-    subgraph OBJECTS["S3-compatible object storage"]
-        S3_A[("Bucket A")]
-        S3_B[("Bucket B")]
-        S3_C[("Bucket C")]
-    end
+Everything stays on the private `rosalind-mail` Docker network. Only loopback
+debugging ports are published to the host.
 
-    REG -.-> ST_A
-    REG -.-> ST_B
-    REG -.-> ST_C
-    ST_A --> DB_A
-    ST_B --> DB_B
-    ST_C --> DB_C
-    ST_A --> S3_A
-    ST_B --> S3_B
-    ST_C --> S3_C
-```
+| Service | Host address |
+|---|---|
+| Email PostgreSQL | `127.0.0.1:5433` |
+| Email SeaweedFS S3 | `127.0.0.1:8334` |
+| Alice IMAP / submission / SMTP | `1143` / `1587` / `1025` |
+| Bob IMAP / submission / SMTP | `2143` / `2587` / `2025` |
+| Roundcube PostgreSQL | `127.0.0.1:5434` |
+| Roundcube web UI | `http://localhost:8081` |
 
-The environment registry and provisioning/orchestration layer are future multi-user capabilities. They are not required for the initial local single-user implementation. The registry will eventually map a user or email identity to the endpoint and configuration of that user's Stalwart environment.
+## Local mail delivery
 
-The routing design must account for each mail protocol:
+- Self-send is handled by each Stalwart instance's local route.
+- Alice → Bob and Bob → Alice use explicit `Relay` routes to the other
+  Stalwart container on the `rosalind-mail` network.
+- No DNS, public MX, SPF, DKIM publication or ACME is required for local
+  development.
 
-- IMAP and JMAP client connections must reach the user's Stalwart instance.
-- SMTP submission must authenticate against and reach the correct instance.
-- Inbound SMTP must route recipient addresses to the correct environment.
-- DNS, MX records, TLS certificates and public network endpoints must be designed for the selected domain and routing model.
+## Security notes
 
-External email reception and delivery remain out of scope for the initial local implementation. Multi-user protocol routing must be designed before operating the service for multiple users on the public internet.
+Plaintext IMAP and SMTP are used only on the private Docker network so local
+development stays simple. Debugging ports are bound to `127.0.0.1`. A TLS
+profile using self-signed or `mkcert` certificates is a follow-up before this
+stack is exposed beyond the local machine.
 
-## 6. Deployment boundaries — initial implementation
+## Backup and restore
 
-For the first implementation:
+Message metadata and message blobs are stored separately. Back up both the
+email PostgreSQL databases and the SeaweedFS volumes, or neither: a
+PostgreSQL-only backup cannot restore message contents.
 
-- Everything runs locally in Docker Compose.
-- The deployment represents one user and runs one Stalwart instance.
-- Roundcube is accessible through `http://localhost`.
-- Stalwart exposes IMAP and SMTP internally to Roundcube.
-- Stalwart uses its dedicated PostgreSQL database.
-- Stalwart stores raw messages and attachments in the user's dedicated SeaweedFS bucket.
-- PostgreSQL and SeaweedFS are not exposed publicly.
-- External email delivery and reception are postponed until the local environment has been tested.
-- The configuration should make the per-user database and bucket explicit, rather than relying on a shared default storage allocation.
-
-## 7. Provisioning and lifecycle requirements
-
-When multi-user provisioning is introduced, creating a user email environment must provision and configure, at minimum:
-
-1. A unique Stalwart deployment and configuration.
-2. A dedicated PostgreSQL database and database credentials.
-3. A dedicated S3 bucket and bucket-scoped credentials.
-4. The Stalwart data-store and blob-store configuration pointing to those resources.
-5. A Roundcube data-isolation strategy and the required application configuration.
-6. An environment-registry entry connecting the user to the deployment.
-
-The lifecycle must also cover upgrades, health checks, credential rotation, backup and restore, suspension, migration and deletion. Deleting a user's email environment must address the Stalwart deployment, database, bucket, configuration, backups and any Roundcube application data according to the product's retention policy.
-
-The deployment manager may place multiple Stalwart containers on the same compute host. Resource limits and capacity must be established through benchmarks rather than assuming a fixed number of instances per host.
-
-## 8. Architectural principles
-
-- **One Stalwart instance per user:** each user's mail service runs as an independently configured Stalwart process/container. A single Stalwart instance does not multiplex users across independent databases.
-- **Dedicated PostgreSQL database per user:** every Stalwart instance has its own database. Databases may reside on the same PostgreSQL server, but they are separate databases with separate credentials.
-- **Dedicated object-storage bucket per user:** each Stalwart instance stores raw email blobs in its assigned bucket, using credentials scoped to that bucket.
-- **Shared infrastructure is permitted:** compute hosts, PostgreSQL server infrastructure and SeaweedFS clusters may be shared. Sharing infrastructure must not collapse per-user database and bucket boundaries.
-- **Stalwart owns email management:** it handles mailboxes, protocols and message operations.
-- **PostgreSQL owns Stalwart's structured persistence:** it stores Stalwart's structured data in the user's dedicated database. Roundcube application data is kept separately.
-- **SeaweedFS owns binary object storage:** Stalwart stores raw email blobs, including MIME content and attachments, through the S3-compatible interface.
-- **Roundcube is replaceable presentation software:** it accesses mail through IMAP/SMTP and does not own authoritative mailbox contents.
-- **Deployment isolation is explicit:** configuration, secrets, database credentials and bucket credentials are specific to each Stalwart instance.
-
-This architecture is the baseline for the local email-server implementation and the intended per-user storage model. The local deployment is a single-machine development setup, not a highly available production deployment. PostgreSQL and SeaweedFS must both be included in backup and restore testing because message metadata and message blobs are stored separately.
-
-## 9. Open decisions for multi-user production
-
-The following decisions are intentionally deferred; they do not change the agreed per-user Stalwart and database model:
-
-- How IMAP, JMAP and SMTP submission connections are routed to the correct Stalwart instance.
-- How inbound SMTP recipient routing and MX/DNS are implemented.
-- Whether Roundcube is deployed per user or shared behind a component that can safely select the correct user's Stalwart endpoint.
-- Whether users can bring their own PostgreSQL and S3-compatible endpoints, in addition to using Rosalind-managed infrastructure.
-- Which users require dedicated database servers or object-storage infrastructure rather than separate databases and buckets on shared infrastructure.
-- Resource sizing, instance density per compute host, high availability and disaster recovery objectives.
-
-These are deployment and operations decisions. They must preserve the core requirement: each user's Stalwart instance connects to that user's own PostgreSQL database and object-storage bucket.
+`just mail-reset` deletes only the email sub-project's volumes. It does not
+touch the main Rosalind PostgreSQL or SeaweedFS data. Do not use the root
+`docker compose down -v` to reset the mail stack.

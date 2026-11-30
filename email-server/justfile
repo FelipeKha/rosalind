@@ -1,0 +1,49 @@
+# Local Stalwart email server sub-project
+#
+# Run `just` to see available recipes.
+
+set dotenv-load := true
+
+default:
+    @just --list
+
+# Start the mail stack, provisioning accounts on first run
+up:
+    ./scripts/up.sh
+
+# Stop the mail stack (keeps volumes)
+down:
+    docker compose --profile recovery down
+
+# Force (re)provisioning of domains, accounts and listeners
+init:
+    ./scripts/provision.sh
+
+# Show compose state
+ps:
+    docker compose ps
+
+# Follow Stalwart logs
+logs:
+    docker compose logs -f mail-alice mail-bob
+
+# Follow recovery-mode logs
+logs-recovery:
+    docker compose --profile recovery logs -f mail-alice-recovery mail-bob-recovery
+
+# Send and receive messages through both profiles
+smoke:
+    python3 scripts/smoke.py
+
+# Delete all local email data (irreversible)
+reset:
+    ./scripts/reset.sh
+
+# Validate compose and scripts
+config:
+    docker compose config -q
+
+check: config
+    shellcheck scripts/*.sh
+    shfmt -d scripts/*.sh
+    python3 -m py_compile scripts/render-plans.py scripts/smoke.py

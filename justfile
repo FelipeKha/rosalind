@@ -39,6 +39,56 @@ dev-mcp:
 
 
 # ==============================================================================
+# Local email server + Roundcube
+# ==============================================================================
+
+# Start the mail stack (provisions accounts on first run)
+mail-up:
+    cd email-server && just up
+
+# Stop the mail stack (keeps volumes)
+mail-down:
+    cd email-server && just down
+
+# Force (re)provisioning of Stalwart domains, accounts and listeners
+mail-init:
+    cd email-server && just init
+
+mail-logs:
+    cd email-server && just logs
+
+mail-smoke:
+    cd email-server && just smoke
+
+# Delete all local email data (irreversible)
+mail-reset:
+    cd email-server && just reset
+
+mail-check:
+    cd email-server && just check
+
+# Start the mail stack and then Roundcube
+mail-dev:
+    cd email-server && just up
+    cd roundcube && just up
+
+roundcube-up:
+    cd roundcube && just up
+
+roundcube-down:
+    cd roundcube && just down
+
+roundcube-logs:
+    cd roundcube && just logs
+
+roundcube-smoke:
+    cd roundcube && just smoke
+
+roundcube-check:
+    cd roundcube && just check
+
+
+# ==============================================================================
 # Backend
 # ==============================================================================
 
@@ -174,6 +224,8 @@ check:
     just backend-check
     just cli-format
     just cli-check
+    just mail-check
+    just roundcube-check
     just shellcheck
     just shfmt
     just containers
@@ -183,6 +235,8 @@ check:
 ci:
     just backend-check
     just cli-check
+    just mail-check
+    just roundcube-check
     just e2e-test
     just shellcheck
     just shfmt

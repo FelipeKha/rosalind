@@ -1,0 +1,13 @@
+{
+  "@type": "PostgreSql",
+  "host": "mail-db",
+  "port": 5432,
+  "database": "stalwart_bob",
+  "authUsername": "rosalind_mail",
+  "authSecret": {
+    "@type": "EnvironmentVariable",
+    "variableName": "MAIL_PG_PASSWORD"
+  },
+  "useTls": false,
+  "poolMaxConnections": 4
+}
