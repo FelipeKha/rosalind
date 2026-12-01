@@ -35,6 +35,10 @@ logs-recovery:
 smoke:
     python3 scripts/smoke.py
 
+# Provision the read-only JMAP credential used by source-integration
+integration-credential *ARGS:
+    python3 scripts/provision-integration-credential.py {{ARGS}}
+
 # Delete all local email data (irreversible)
 reset:
     ./scripts/reset.sh
@@ -46,4 +50,4 @@ config:
 check: config
     shellcheck scripts/*.sh
     shfmt -d scripts/*.sh
-    python3 -m py_compile scripts/render-plans.py scripts/smoke.py
+    python3 -m py_compile scripts/render-plans.py scripts/smoke.py scripts/provision-integration-credential.py

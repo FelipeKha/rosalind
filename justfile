@@ -60,6 +60,10 @@ mail-logs:
 mail-smoke:
     cd email-server && just smoke
 
+# Provision the read-only JMAP credential used by source-integration
+mail-integration-credential *ARGS:
+    cd email-server && just integration-credential {{ARGS}}
+
 # Delete all local email data (irreversible)
 mail-reset:
     cd email-server && just reset
@@ -121,6 +125,43 @@ backend-serve:
 
 backend-mcp-serve:
     cd backend && just mcp-serve
+
+
+# ==============================================================================
+# Source integration service (compute plane)
+# ==============================================================================
+
+source-integration-install:
+    cd source-integration && uv sync
+
+source-integration-format:
+    cd source-integration && just format
+
+source-integration-lint:
+    cd source-integration && just lint
+
+source-integration-typecheck:
+    cd source-integration && just typecheck
+
+source-integration-test:
+    cd source-integration && just test
+
+source-integration-check:
+    cd source-integration && just check
+
+# Read-only JMAP probe against the local Stalwart stack
+source-integration-jmap-probe:
+    cd source-integration && just jmap-probe
+
+# Start/stop the local Temporal stack (auto-setup + UI on :8233)
+source-integration-temporal-up:
+    cd source-integration && just temporal-up
+
+source-integration-temporal-down:
+    cd source-integration && just temporal-down
+
+source-integration-worker:
+    cd source-integration && just worker
 
 
 # ==============================================================================

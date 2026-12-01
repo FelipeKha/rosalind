@@ -102,6 +102,7 @@ services:
       - "127.0.0.1:${MAIL_ALICE_IMAP_PORT:-1143}:143"
       - "127.0.0.1:${MAIL_ALICE_SUBMISSION_PORT:-1587}:587"
       - "127.0.0.1:${MAIL_ALICE_SMTP_PORT:-1025}:25"
+      - "127.0.0.1:${MAIL_ALICE_HTTP_PORT:-8180}:8080"
     networks:
       mail:
         aliases:
@@ -149,6 +150,7 @@ services:
       - "127.0.0.1:${MAIL_BOB_IMAP_PORT:-2143}:143"
       - "127.0.0.1:${MAIL_BOB_SUBMISSION_PORT:-2587}:587"
       - "127.0.0.1:${MAIL_BOB_SMTP_PORT:-2025}:25"
+      - "127.0.0.1:${MAIL_BOB_HTTP_PORT:-8181}:8080"
     networks:
       mail:
         aliases:
