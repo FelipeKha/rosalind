@@ -31,6 +31,9 @@ from rosalind_content_processing.application.ports.environments import (
 from rosalind_content_processing.application.services.process_email import (
     ProcessEmailService,
 )
+from rosalind_content_processing.application.services.reprocess import (
+    ReprocessService,
+)
 from rosalind_content_processing.domain.profile import (
     ProcessingProfileSpec,
     build_profile_spec,
@@ -126,6 +129,17 @@ def _profile() -> ProcessingProfileSpec:
         parser_name="stdlib-email",
         parser_version="stdlib-email/1",
         html_normaliser_version="selectolax/1",
+        body_selection_version="textprep/1",
+        attachment_extractor_versions={},
+        limits={"max_message_bytes": 1024},
+    )
+
+
+def _profile_v2() -> ProcessingProfileSpec:
+    return build_profile_spec(
+        parser_name="stdlib-email",
+        parser_version="stdlib-email/1",
+        html_normaliser_version="selectolax/2",
         body_selection_version="textprep/1",
         attachment_extractor_versions={},
         limits={"max_message_bytes": 1024},
@@ -304,3 +318,137 @@ def test_process_extracts_text_attachment() -> None:
         assert "attachment words" in attachment_text
         assert ready_count == 2
         assert run_status == "completed"
+
+
+def test_reprocess_with_new_profile_creates_new_rows() -> None:
+    from testcontainers.community.postgres import PostgresContainer
+
+    with PostgresContainer("postgres:16", driver="psycopg") as postgres:
+        url = postgres.get_connection_url()
+        _apply_content_migrations(url)
+        resource_id = uuid.uuid4()
+        account_id = uuid.uuid4()
+        _seed_source_email(
+            url, resource_id=resource_id, account_id=account_id, generation=1
+        )
+        factory = create_session_factory(url)
+        environment = DataEnvironment(
+            id=uuid.uuid4(),
+            name="rosalind_env_test",
+            database_url=url,
+            object_prefix="envs/x",
+            secret_namespace="rosalind/env/x",
+        )
+        service = ProcessEmailService(
+            parser=StdlibMimeParser(),
+            html_parser=SelectolaxHtmlParser(),
+            raw_reader=DictRawReader({"envs/x/raw/e1.eml": _RAW}),
+            attachment_extractor=InProcessAttachmentExtractor(max_output_chars=1000),
+            max_message_bytes=1024,
+            attachment_max_bytes=1024,
+        )
+        with ContentUnitOfWork(factory) as unit:
+            first = service.process(
+                uow=unit,
+                environment=environment,
+                resource_id=resource_id,
+                expected_generation=1,
+                expected_content_hash=_RAW_HASH,
+                profile=_profile(),
+            )
+        assert first.status == "processed"
+
+        with ContentUnitOfWork(factory) as unit:
+            outcome = ReprocessService(service).reprocess(
+                uow=unit,
+                environment=environment,
+                source_profile_fingerprint=_profile().fingerprint,
+                new_profile=_profile_v2(),
+            )
+        assert outcome.target_count == 1
+        assert outcome.processed == 1
+
+        engine = create_engine(url)
+        with engine.connect() as connection:
+            content_count = connection.execute(
+                text(
+                    "SELECT count(*) FROM content.extracted_contents "
+                    "WHERE content_kind = 'email_body'"
+                )
+            ).scalar_one()
+            run_count = connection.execute(
+                text("SELECT count(*) FROM content.extraction_runs")
+            ).scalar_one()
+        engine.dispose()
+        assert content_count == 2
+        assert run_count == 2
+
+
+def test_truncates_large_body_and_records_diagnostic() -> None:
+    from testcontainers.community.postgres import PostgresContainer
+
+    raw = (
+        b"Subject: hi\r\n"
+        b"Content-Type: text/plain; charset=utf-8\r\n\r\n"
+        b"abcdefghijklmnopqrstuvwxyz"
+    )
+    raw_hash = "sha256:" + hashlib.sha256(raw).hexdigest()
+
+    with PostgresContainer("postgres:16", driver="psycopg") as postgres:
+        url = postgres.get_connection_url()
+        _apply_content_migrations(url)
+        resource_id = uuid.uuid4()
+        account_id = uuid.uuid4()
+        _seed_source_email(
+            url,
+            resource_id=resource_id,
+            account_id=account_id,
+            generation=1,
+            raw_hash=raw_hash,
+            raw_key="envs/x/raw/long.eml",
+        )
+        factory = create_session_factory(url)
+        environment = DataEnvironment(
+            id=uuid.uuid4(),
+            name="rosalind_env_test",
+            database_url=url,
+            object_prefix="envs/x",
+            secret_namespace="rosalind/env/x",
+        )
+        service = ProcessEmailService(
+            parser=StdlibMimeParser(),
+            html_parser=SelectolaxHtmlParser(),
+            raw_reader=DictRawReader({"envs/x/raw/long.eml": raw}),
+            attachment_extractor=InProcessAttachmentExtractor(max_output_chars=1000),
+            max_message_bytes=1024,
+            attachment_max_bytes=1024,
+            max_extracted_text_chars=5,
+        )
+        with ContentUnitOfWork(factory) as unit:
+            outcome = service.process(
+                uow=unit,
+                environment=environment,
+                resource_id=resource_id,
+                expected_generation=1,
+                expected_content_hash=raw_hash,
+                profile=_profile(),
+            )
+        assert outcome.status == "processed"
+
+        engine = create_engine(url)
+        with engine.connect() as connection:
+            normalised = connection.execute(
+                text(
+                    "SELECT normalised_text FROM content.extracted_contents "
+                    "WHERE content_kind = 'email_body'"
+                )
+            ).scalar_one()
+            diagnostics = connection.execute(
+                text(
+                    "SELECT count(*) FROM content.extraction_errors "
+                    "WHERE category = 'truncated_output'"
+                )
+            ).scalar_one()
+        engine.dispose()
+        assert len(normalised) <= 5
+        assert diagnostics == 1

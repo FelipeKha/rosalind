@@ -79,6 +79,14 @@ class ProfileRepository:
         self._session.flush()
         return row.id
 
+    def get_by_fingerprint(self, fingerprint: str) -> uuid.UUID | None:
+        row = self._session.scalars(
+            select(models.ProcessingProfile).where(
+                models.ProcessingProfile.fingerprint == fingerprint
+            )
+        ).first()
+        return None if row is None else row.id
+
 
 class ExtractionRepository:
     def __init__(self, session: Session) -> None:
@@ -283,6 +291,19 @@ class ExtractionRepository:
         row.is_active = True
         self._session.flush()
         return row.id
+
+    def list_resources_for_profile(
+        self, processing_profile_id: uuid.UUID
+    ) -> list[tuple[uuid.UUID, int]]:
+        rows = self._session.execute(
+            select(
+                models.ExtractionRun.resource_id,
+                models.ExtractionRun.source_generation,
+            )
+            .where(models.ExtractionRun.processing_profile_id == processing_profile_id)
+            .distinct()
+        ).all()
+        return [(row[0], row[1]) for row in rows]
 
 
 class ContentOutboxRepository:

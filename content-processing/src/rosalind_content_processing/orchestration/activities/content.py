@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 
 from rosalind_contracts import EventType
@@ -53,6 +54,8 @@ from rosalind_content_processing.orchestration.contracts import (
     ProcessEmailInput,
     PurgeEmailInput,
 )
+
+logger = logging.getLogger("rosalind.content_processing.processor")
 
 _HTML_VERSION = SelectolaxHtmlParser.version
 _ATTACHMENT_VERSIONS = {
@@ -110,6 +113,7 @@ def _service() -> ProcessEmailService:
         attachment_extractor=_extractor(),
         max_message_bytes=settings.max_message_bytes,
         attachment_max_bytes=settings.attachment_max_bytes,
+        max_extracted_text_chars=settings.max_extracted_text_chars,
     )
 
 
@@ -126,6 +130,16 @@ def process_email_content(request: ProcessEmailInput) -> ProcessActivityOutcome:
             expected_content_hash=request.source_content_hash,
             profile=_profile(),
         )
+    logger.info(
+        "email_processed",
+        extra={
+            "resource_id": str(request.resource_id),
+            "source_generation": request.source_generation,
+            "status": outcome.status,
+            "attachments": outcome.attachment_count,
+            "warnings": outcome.warning_count,
+        },
+    )
     return ProcessActivityOutcome(
         status=outcome.status,
         extracted_content_hash=outcome.extracted_content_hash,

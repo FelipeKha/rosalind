@@ -37,6 +37,8 @@ class EmailContextPort(Protocol):
 class ProfilePort(Protocol):
     def get_or_create(self, spec: ProcessingProfileSpec) -> uuid.UUID: ...
 
+    def get_by_fingerprint(self, fingerprint: str) -> uuid.UUID | None: ...
+
 
 class ExtractionPort(Protocol):
     def get_or_create_run(
@@ -106,6 +108,10 @@ class ExtractionPort(Protocol):
         raw_text: str | None,
         normalised_text: str | None,
     ) -> uuid.UUID: ...
+
+    def list_resources_for_profile(
+        self, processing_profile_id: uuid.UUID
+    ) -> list[tuple[uuid.UUID, int]]: ...
 
 
 @dataclass(frozen=True, slots=True)

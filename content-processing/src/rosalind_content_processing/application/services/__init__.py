@@ -14,6 +14,10 @@ from rosalind_content_processing.application.services.purge_content import (
     PurgeContentService,
     PurgeOutcome,
 )
+from rosalind_content_processing.application.services.reprocess import (
+    ReprocessOutcome,
+    ReprocessService,
+)
 
 __all__ = [
     "OutboxRelay",
@@ -22,4 +26,6 @@ __all__ = [
     "PurgeContentService",
     "PurgeOutcome",
     "RawMessageTooLarge",
+    "ReprocessOutcome",
+    "ReprocessService",
 ]

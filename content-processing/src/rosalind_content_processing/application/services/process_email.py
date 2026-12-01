@@ -67,6 +67,7 @@ class ProcessEmailService:
         attachment_extractor: AttachmentExtractor,
         max_message_bytes: int,
         attachment_max_bytes: int,
+        max_extracted_text_chars: int = 1_000_000,
     ) -> None:
         self._parser = parser
         self._html_parser = html_parser
@@ -74,6 +75,7 @@ class ProcessEmailService:
         self._attachment_extractor = attachment_extractor
         self._max_message_bytes = max_message_bytes
         self._attachment_max_bytes = attachment_max_bytes
+        self._max_extracted_text_chars = max_extracted_text_chars
 
     def process(
         self,
@@ -122,6 +124,13 @@ class ProcessEmailService:
             self._html_parser.parse(parsed.text_html) if parsed.text_html else None
         )
         normalised_text, _method = select_clean_text(parsed.text_plain, html_doc)
+        normalised_text, body_truncated = _truncate(
+            normalised_text, self._max_extracted_text_chars
+        )
+        raw_text = _truncate_optional(parsed.text_plain, self._max_extracted_text_chars)
+        original_html = _truncate_optional(
+            parsed.text_html, self._max_extracted_text_chars
+        )
         extracted_hash = _sha256_text(normalised_text)
         original_hash = context.raw_sha256 or _sha256_bytes(raw)
 
@@ -142,10 +151,20 @@ class ProcessEmailService:
             processing_profile_id=profile_id,
             original_content_hash=original_hash,
             extracted_content_hash=extracted_hash,
-            raw_text=parsed.text_plain,
+            raw_text=raw_text,
             normalised_text=normalised_text,
-            original_html=parsed.text_html,
+            original_html=original_html,
         )
+        if body_truncated:
+            uow.extractions.add_diagnostic(
+                run_id=run.id,
+                category="truncated_output",
+                detail=(
+                    "normalised body exceeded "
+                    f"{self._max_extracted_text_chars} characters"
+                ),
+                terminal=False,
+            )
         for warning in parsed.warnings:
             uow.extractions.add_diagnostic(
                 run_id=run.id,
@@ -310,6 +329,22 @@ def _enqueue_ready(
         aggregate_generation=generation,
         payload=payload,
     )
+
+
+def _truncate(text: str, cap: int) -> tuple[str, bool]:
+    if len(text) <= cap:
+        return text, False
+    cut = text.rfind("\n", 0, cap)
+    if cut <= 0:
+        cut = cap
+    return text[:cut], True
+
+
+def _truncate_optional(text: str | None, cap: int) -> str | None:
+    if text is None:
+        return None
+    truncated, _ = _truncate(text, cap)
+    return truncated
 
 
 def _sha256_text(text: str) -> str:
