@@ -15,6 +15,13 @@ from rosalind_content_processing.adapters.outbound.persistence.models import (
     ProcessingProfile,
     PurgeState,
 )
+from rosalind_content_processing.adapters.outbound.persistence.repositories import (
+    ContentOutboxRepository,
+    ContentUnitOfWork,
+    EmailContextRepository,
+    ExtractionRepository,
+    ProfileRepository,
+)
 from rosalind_content_processing.adapters.outbound.persistence.session import (
     create_session_factory,
 )
@@ -23,10 +30,15 @@ __all__ = [
     "Attachment",
     "Base",
     "ContentOutboxEvent",
+    "ContentOutboxRepository",
+    "ContentUnitOfWork",
+    "EmailContextRepository",
     "ExtractedContent",
     "ExtractionError",
+    "ExtractionRepository",
     "ExtractionRun",
     "ProcessingProfile",
+    "ProfileRepository",
     "PurgeState",
     "create_session_factory",
     "utcnow",
