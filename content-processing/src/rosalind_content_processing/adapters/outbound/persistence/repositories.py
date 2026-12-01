@@ -9,15 +9,17 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from rosalind_content_processing.adapters.outbound.persistence import models
 from rosalind_content_processing.adapters.outbound.persistence.base import utcnow
 from rosalind_content_processing.application.ports.extraction import (
     EmailContext,
+    OutboxRecord,
     RunState,
 )
+from rosalind_content_processing.domain.mime import ParsedAttachment
 from rosalind_content_processing.domain.profile import ProcessingProfileSpec
 
 _EMAIL_CONTEXT_SQL = text(
@@ -182,6 +184,106 @@ class ExtractionRepository:
         )
         self._session.flush()
 
+    def upsert_attachment(
+        self,
+        *,
+        resource_id: uuid.UUID,
+        source_generation: int,
+        part: ParsedAttachment,
+    ) -> uuid.UUID:
+        row = self._session.scalars(
+            select(models.Attachment).where(
+                models.Attachment.resource_id == resource_id,
+                models.Attachment.source_generation == source_generation,
+                models.Attachment.part_id == part.part_id,
+            )
+        ).first()
+        if row is None:
+            row = models.Attachment(
+                resource_id=resource_id,
+                source_generation=source_generation,
+                part_id=part.part_id,
+                part_index=part.part_index,
+                size_bytes=part.size_bytes,
+                sha256=part.sha256,
+                extraction_status="pending",
+            )
+            self._session.add(row)
+        row.part_index = part.part_index
+        row.filename = part.filename
+        row.declared_mime = part.declared_mime
+        row.detected_mime = part.detected_mime
+        row.disposition = part.disposition
+        row.content_id = part.content_id
+        row.size_bytes = part.size_bytes
+        row.sha256 = part.sha256
+        self._session.flush()
+        return row.id
+
+    def set_attachment_result(
+        self,
+        attachment_id: uuid.UUID,
+        *,
+        status: str,
+        extractor_name: str | None,
+        extractor_version: str | None,
+        error: str | None,
+        page_count: int | None,
+        truncated: bool,
+    ) -> None:
+        row = self._session.get(models.Attachment, attachment_id)
+        if row is None:
+            raise LookupError(f"attachment {attachment_id} not found")
+        row.extraction_status = status
+        row.extractor_name = extractor_name
+        row.extractor_version = extractor_version
+        row.error = error
+        row.page_count = page_count
+        row.truncated = truncated
+        self._session.flush()
+
+    def upsert_attachment_content(
+        self,
+        *,
+        run_id: uuid.UUID,
+        attachment_id: uuid.UUID,
+        resource_id: uuid.UUID,
+        source_generation: int,
+        processing_profile_id: uuid.UUID,
+        original_content_hash: str,
+        extracted_content_hash: str,
+        raw_text: str | None,
+        normalised_text: str | None,
+    ) -> uuid.UUID:
+        row = self._session.scalars(
+            select(models.ExtractedContent).where(
+                models.ExtractedContent.resource_id == resource_id,
+                models.ExtractedContent.source_generation == source_generation,
+                models.ExtractedContent.content_kind == "attachment_text",
+                models.ExtractedContent.processing_profile_id == processing_profile_id,
+                models.ExtractedContent.attachment_id == attachment_id,
+            )
+        ).first()
+        if row is None:
+            row = models.ExtractedContent(
+                extraction_run_id=run_id,
+                resource_id=resource_id,
+                source_generation=source_generation,
+                processing_profile_id=processing_profile_id,
+                content_kind="attachment_text",
+                attachment_id=attachment_id,
+                is_active=True,
+            )
+            self._session.add(row)
+        row.extraction_run_id = run_id
+        row.original_content_hash = original_content_hash
+        row.extracted_content_hash = extracted_content_hash
+        row.raw_text = raw_text
+        row.normalised_text = normalised_text
+        row.is_active = True
+        self._session.flush()
+        return row.id
+
 
 class ContentOutboxRepository:
     def __init__(self, session: Session) -> None:
@@ -207,6 +309,91 @@ class ContentOutboxRepository:
         self._session.flush()
         return row.id
 
+    def list_pending(self, limit: int = 100) -> list[OutboxRecord]:
+        rows = self._session.scalars(
+            select(models.ContentOutboxEvent)
+            .where(models.ContentOutboxEvent.published_at.is_(None))
+            .order_by(models.ContentOutboxEvent.created_at)
+            .limit(limit)
+        ).all()
+        return [
+            OutboxRecord(
+                id=row.id,
+                event_type=row.event_type,
+                aggregate_type=row.aggregate_type,
+                aggregate_id=row.aggregate_id,
+                aggregate_generation=row.aggregate_generation,
+                payload=dict(row.payload),
+                created_at=row.created_at,
+                published_at=row.published_at,
+                attempt_count=row.attempt_count,
+                last_error=row.last_error,
+            )
+            for row in rows
+        ]
+
+    def mark_published(self, event_id: uuid.UUID) -> None:
+        row = self._session.get(models.ContentOutboxEvent, event_id)
+        if row is None:
+            raise LookupError(f"outbox event {event_id} not found")
+        row.published_at = utcnow()
+        self._session.flush()
+
+    def mark_failed(self, event_id: uuid.UUID, error: str) -> None:
+        row = self._session.get(models.ContentOutboxEvent, event_id)
+        if row is None:
+            raise LookupError(f"outbox event {event_id} not found")
+        row.attempt_count += 1
+        row.last_error = error
+        self._session.flush()
+
+
+class PurgeRepository:
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def purge_resource(
+        self,
+        *,
+        resource_id: uuid.UUID,
+        source_generation: int,
+        reason: str,
+    ) -> None:
+        self._session.execute(
+            delete(models.ExtractedContent).where(
+                models.ExtractedContent.resource_id == resource_id
+            )
+        )
+        self._session.execute(
+            delete(models.Attachment).where(
+                models.Attachment.resource_id == resource_id
+            )
+        )
+        self._session.execute(
+            delete(models.ExtractionRun).where(
+                models.ExtractionRun.resource_id == resource_id
+            )
+        )
+        row = self._session.scalars(
+            select(models.PurgeState).where(
+                models.PurgeState.resource_id == resource_id,
+                models.PurgeState.source_generation == source_generation,
+            )
+        ).first()
+        if row is None:
+            row = models.PurgeState(
+                resource_id=resource_id,
+                source_generation=source_generation,
+                reason=reason,
+                status="completed",
+                completed_at=utcnow(),
+            )
+            self._session.add(row)
+        else:
+            row.status = "completed"
+            row.completed_at = utcnow()
+        self._session.flush()
+
 
 class ContentUnitOfWork:
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
@@ -215,6 +402,7 @@ class ContentUnitOfWork:
         self.profiles = ProfileRepository(self.session)
         self.extractions = ExtractionRepository(self.session)
         self.outbox = ContentOutboxRepository(self.session)
+        self.purge = PurgeRepository(self.session)
 
     def __enter__(self) -> ContentUnitOfWork:
         return self

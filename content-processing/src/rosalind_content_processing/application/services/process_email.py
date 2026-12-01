@@ -1,8 +1,8 @@
-"""Process one captured email into a versioned, normalised body.
+"""Process one captured email into versioned, normalised content.
 
 The service fences every write against the current source generation and
-lifecycle. It persists the extracted body, run state and a ``content.ready``
-outbox event in one transaction. Attachments are handled by a later stage.
+lifecycle. It persists the normalised body and extracted attachment text, the
+run state and ``content.ready`` outbox events in one transaction.
 """
 
 from __future__ import annotations
@@ -13,6 +13,9 @@ from dataclasses import dataclass
 
 from rosalind_contracts import ContentReady, EventType
 
+from rosalind_content_processing.application.ports.attachment_extractor import (
+    AttachmentExtractor,
+)
 from rosalind_content_processing.application.ports.environments import (
     DataEnvironment,
 )
@@ -22,10 +25,23 @@ from rosalind_content_processing.application.ports.extraction import (
 from rosalind_content_processing.application.ports.html import HtmlParser
 from rosalind_content_processing.application.ports.mime_parser import MimeParser
 from rosalind_content_processing.application.ports.raw_message import RawMessageReader
+from rosalind_content_processing.domain.attachment import (
+    AttachmentExtraction,
+    AttachmentStatus,
+)
+from rosalind_content_processing.domain.mime import ParsedAttachment, ParsedMime
 from rosalind_content_processing.domain.profile import ProcessingProfileSpec
 from rosalind_content_processing.domain.text import select_clean_text
 
 _PROCESSABLE_STATUSES = frozenset({"active", "trashed"})
+_PARTIAL_ATTACHMENT_STATUSES = frozenset(
+    {
+        AttachmentStatus.FAILED,
+        AttachmentStatus.REJECTED_LIMIT,
+        AttachmentStatus.TOO_LARGE,
+        AttachmentStatus.ENCRYPTED,
+    }
+)
 
 
 class RawMessageTooLarge(RuntimeError):
@@ -48,12 +64,16 @@ class ProcessEmailService:
         parser: MimeParser,
         html_parser: HtmlParser,
         raw_reader: RawMessageReader,
+        attachment_extractor: AttachmentExtractor,
         max_message_bytes: int,
+        attachment_max_bytes: int,
     ) -> None:
         self._parser = parser
         self._html_parser = html_parser
         self._raw_reader = raw_reader
+        self._attachment_extractor = attachment_extractor
         self._max_message_bytes = max_message_bytes
+        self._attachment_max_bytes = attachment_max_bytes
 
     def process(
         self,
@@ -133,30 +153,32 @@ class ProcessEmailService:
                 detail=warning.detail,
                 terminal=False,
             )
-
-        uow.extractions.complete_run(run.id, status="completed")
-        payload = ContentReady(
-            source_generation=expected_generation,
+        _enqueue_ready(
+            uow,
+            environment=environment,
+            source_account_id=context.source_account_id,
+            resource_id=resource_id,
+            generation=expected_generation,
+            profile=profile,
             content_kind="email_body",
             attachment_id=None,
             extracted_content_id=content_id,
             extracted_content_hash=extracted_hash,
-            profile_version=profile.fingerprint,
-        ).to_dict()
-        payload.update(
-            {
-                "environment_id": str(environment.id),
-                "source_account_id": str(context.source_account_id),
-                "resource_id": str(resource_id),
-            }
         )
-        uow.outbox.enqueue(
-            event_type=EventType.CONTENT_READY.value,
-            aggregate_type="email",
-            aggregate_id=resource_id,
-            aggregate_generation=expected_generation,
-            payload=payload,
+
+        run_status = self._process_attachments(
+            uow,
+            environment=environment,
+            source_account_id=context.source_account_id,
+            resource_id=resource_id,
+            source_generation=expected_generation,
+            profile_id=profile_id,
+            profile=profile,
+            run_id=run.id,
+            parsed=parsed,
         )
+
+        uow.extractions.complete_run(run.id, status=run_status)
         uow.commit()
 
         return ProcessOutcome(
@@ -166,6 +188,128 @@ class ProcessEmailService:
             warning_count=len(parsed.warnings),
             attachment_count=len(parsed.attachments),
         )
+
+    def _process_attachments(
+        self,
+        uow: ContentUnitOfWork,
+        *,
+        environment: DataEnvironment,
+        source_account_id: uuid.UUID,
+        resource_id: uuid.UUID,
+        source_generation: int,
+        profile_id: uuid.UUID,
+        profile: ProcessingProfileSpec,
+        run_id: uuid.UUID,
+        parsed: ParsedMime,
+    ) -> str:
+        run_status = "completed"
+        for part in parsed.attachments:
+            attachment_id = uow.extractions.upsert_attachment(
+                resource_id=resource_id,
+                source_generation=source_generation,
+                part=part,
+            )
+            result = self._extract(part)
+            uow.extractions.set_attachment_result(
+                attachment_id,
+                status=result.status.value,
+                extractor_name=result.method,
+                extractor_version=None,
+                error=result.error,
+                page_count=result.page_count,
+                truncated=result.truncated,
+            )
+            if result.status is AttachmentStatus.DONE and result.text:
+                attachment_hash = _sha256_text(result.text)
+                content_id = uow.extractions.upsert_attachment_content(
+                    run_id=run_id,
+                    attachment_id=attachment_id,
+                    resource_id=resource_id,
+                    source_generation=source_generation,
+                    processing_profile_id=profile_id,
+                    original_content_hash=part.sha256,
+                    extracted_content_hash=attachment_hash,
+                    raw_text=result.text,
+                    normalised_text=result.text,
+                )
+                _enqueue_ready(
+                    uow,
+                    environment=environment,
+                    source_account_id=source_account_id,
+                    resource_id=resource_id,
+                    generation=source_generation,
+                    profile=profile,
+                    content_kind="attachment_text",
+                    attachment_id=attachment_id,
+                    extracted_content_id=content_id,
+                    extracted_content_hash=attachment_hash,
+                )
+            else:
+                uow.extractions.add_diagnostic(
+                    run_id=run_id,
+                    category=f"attachment_{result.status.value}",
+                    detail=result.error,
+                    terminal=False,
+                )
+            if result.status in _PARTIAL_ATTACHMENT_STATUSES:
+                run_status = "partial"
+        return run_status
+
+    def _extract(self, part: ParsedAttachment) -> AttachmentExtraction:
+        if part.size_bytes > self._attachment_max_bytes:
+            return AttachmentExtraction(
+                status=AttachmentStatus.REJECTED_LIMIT,
+                error=f"size {part.size_bytes} exceeds {self._attachment_max_bytes}",
+            )
+        try:
+            return self._attachment_extractor.extract(
+                data=part.data,
+                filename=part.filename,
+                declared_mime=part.declared_mime,
+                detected_mime=part.detected_mime,
+            )
+        except Exception as exc:  # noqa: BLE001 - never fail the email for one part
+            return AttachmentExtraction(
+                status=AttachmentStatus.FAILED,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+
+
+def _enqueue_ready(
+    uow: ContentUnitOfWork,
+    *,
+    environment: DataEnvironment,
+    source_account_id: uuid.UUID,
+    resource_id: uuid.UUID,
+    generation: int,
+    profile: ProcessingProfileSpec,
+    content_kind: str,
+    attachment_id: uuid.UUID | None,
+    extracted_content_id: uuid.UUID,
+    extracted_content_hash: str,
+) -> None:
+    payload = ContentReady(
+        source_generation=generation,
+        content_kind=content_kind,
+        attachment_id=attachment_id,
+        extracted_content_id=extracted_content_id,
+        extracted_content_hash=extracted_content_hash,
+        profile_version=profile.fingerprint,
+    ).to_dict()
+    payload.update(
+        {
+            "environment_id": str(environment.id),
+            "source_account_id": str(source_account_id),
+            "resource_id": str(resource_id),
+        }
+    )
+    uow.outbox.enqueue(
+        event_type=EventType.CONTENT_READY.value,
+        aggregate_type="email",
+        aggregate_id=resource_id,
+        aggregate_generation=generation,
+        payload=payload,
+    )
 
 
 def _sha256_text(text: str) -> str:

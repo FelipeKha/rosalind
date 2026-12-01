@@ -21,6 +21,7 @@ from rosalind_content_processing.adapters.outbound.persistence.repositories impo
     EmailContextRepository,
     ExtractionRepository,
     ProfileRepository,
+    PurgeRepository,
 )
 from rosalind_content_processing.adapters.outbound.persistence.session import (
     create_session_factory,
@@ -39,6 +40,7 @@ __all__ = [
     "ExtractionRun",
     "ProcessingProfile",
     "ProfileRepository",
+    "PurgeRepository",
     "PurgeState",
     "create_session_factory",
     "utcnow",

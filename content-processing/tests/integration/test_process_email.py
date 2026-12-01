@@ -4,6 +4,7 @@ import hashlib
 import shutil
 import subprocess
 import uuid
+from email.message import EmailMessage
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,9 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, text
 
+from rosalind_content_processing.adapters.outbound.extraction.attachments import (
+    InProcessAttachmentExtractor,
+)
 from rosalind_content_processing.adapters.outbound.extraction.html import (
     SelectolaxHtmlParser,
 )
@@ -88,7 +92,13 @@ def _apply_content_migrations(url: str) -> None:
 
 
 def _seed_source_email(
-    url: str, *, resource_id: uuid.UUID, account_id: uuid.UUID, generation: int
+    url: str,
+    *,
+    resource_id: uuid.UUID,
+    account_id: uuid.UUID,
+    generation: int,
+    raw_hash: str = _RAW_HASH,
+    raw_key: str = "envs/x/raw/e1.eml",
 ) -> None:
     engine = create_engine(url)
     with engine.begin() as connection:
@@ -98,13 +108,14 @@ def _seed_source_email(
                 "INSERT INTO source.emails (id, source_account_id, "
                 "source_generation, source_status, raw_object_key, raw_sha256, "
                 "raw_capture_status) VALUES (:id, :account, :generation, "
-                "'active', 'envs/x/raw/e1.eml', :hash, 'captured')"
+                "'active', :raw_key, :hash, 'captured')"
             ),
             {
                 "id": resource_id,
                 "account": account_id,
                 "generation": generation,
-                "hash": _RAW_HASH,
+                "hash": raw_hash,
+                "raw_key": raw_key,
             },
         )
     engine.dispose()
@@ -144,7 +155,9 @@ def test_process_persists_body_run_and_content_ready() -> None:
             parser=StdlibMimeParser(),
             html_parser=SelectolaxHtmlParser(),
             raw_reader=DictRawReader({"envs/x/raw/e1.eml": _RAW}),
+            attachment_extractor=InProcessAttachmentExtractor(max_output_chars=1000),
             max_message_bytes=1024,
+            attachment_max_bytes=1024,
         )
 
         with ContentUnitOfWork(factory) as unit:
@@ -207,3 +220,87 @@ def test_process_persists_body_run_and_content_ready() -> None:
                 profile=_profile(),
             )
         assert stale.status == "stale"
+
+
+def test_process_extracts_text_attachment() -> None:
+    from testcontainers.community.postgres import PostgresContainer
+
+    message = EmailMessage()
+    message["Subject"] = "with attachment"
+    message.set_content("body here")
+    message.add_attachment(
+        b"attachment words",
+        maintype="text",
+        subtype="plain",
+        filename="notes.txt",
+    )
+    raw = message.as_bytes()
+    raw_hash = "sha256:" + hashlib.sha256(raw).hexdigest()
+
+    with PostgresContainer("postgres:16", driver="psycopg") as postgres:
+        url = postgres.get_connection_url()
+        _apply_content_migrations(url)
+        resource_id = uuid.uuid4()
+        account_id = uuid.uuid4()
+        _seed_source_email(
+            url,
+            resource_id=resource_id,
+            account_id=account_id,
+            generation=1,
+            raw_hash=raw_hash,
+            raw_key="envs/x/raw/e2.eml",
+        )
+        factory = create_session_factory(url)
+        environment = DataEnvironment(
+            id=uuid.uuid4(),
+            name="rosalind_env_test",
+            database_url=url,
+            object_prefix="envs/x",
+            secret_namespace="rosalind/env/x",
+        )
+        service = ProcessEmailService(
+            parser=StdlibMimeParser(),
+            html_parser=SelectolaxHtmlParser(),
+            raw_reader=DictRawReader({"envs/x/raw/e2.eml": raw}),
+            attachment_extractor=InProcessAttachmentExtractor(max_output_chars=1000),
+            max_message_bytes=4096,
+            attachment_max_bytes=4096,
+        )
+
+        with ContentUnitOfWork(factory) as unit:
+            outcome = service.process(
+                uow=unit,
+                environment=environment,
+                resource_id=resource_id,
+                expected_generation=1,
+                expected_content_hash=raw_hash,
+                profile=_profile(),
+            )
+        assert outcome.status == "processed"
+        assert outcome.attachment_count == 1
+
+        engine = create_engine(url)
+        with engine.connect() as connection:
+            attachment_status = connection.execute(
+                text("SELECT extraction_status FROM content.attachments")
+            ).scalar_one()
+            attachment_text = connection.execute(
+                text(
+                    "SELECT normalised_text FROM content.extracted_contents "
+                    "WHERE content_kind = 'attachment_text'"
+                )
+            ).scalar_one()
+            ready_count = connection.execute(
+                text(
+                    "SELECT count(*) FROM content.outbox_events "
+                    "WHERE event_type = 'content.ready'"
+                )
+            ).scalar_one()
+            run_status = connection.execute(
+                text("SELECT status FROM content.extraction_runs")
+            ).scalar_one()
+        engine.dispose()
+        assert attachment_status == "done"
+        assert "attachment words" in attachment_text
+        assert ready_count == 2
+        assert run_status == "completed"

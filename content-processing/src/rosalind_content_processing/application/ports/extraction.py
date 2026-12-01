@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
+from rosalind_content_processing.domain.mime import ParsedAttachment
 from rosalind_content_processing.domain.profile import ProcessingProfileSpec
 
 
@@ -71,6 +73,54 @@ class ExtractionPort(Protocol):
         terminal: bool,
     ) -> None: ...
 
+    def upsert_attachment(
+        self,
+        *,
+        resource_id: uuid.UUID,
+        source_generation: int,
+        part: ParsedAttachment,
+    ) -> uuid.UUID: ...
+
+    def set_attachment_result(
+        self,
+        attachment_id: uuid.UUID,
+        *,
+        status: str,
+        extractor_name: str | None,
+        extractor_version: str | None,
+        error: str | None,
+        page_count: int | None,
+        truncated: bool,
+    ) -> None: ...
+
+    def upsert_attachment_content(
+        self,
+        *,
+        run_id: uuid.UUID,
+        attachment_id: uuid.UUID,
+        resource_id: uuid.UUID,
+        source_generation: int,
+        processing_profile_id: uuid.UUID,
+        original_content_hash: str,
+        extracted_content_hash: str,
+        raw_text: str | None,
+        normalised_text: str | None,
+    ) -> uuid.UUID: ...
+
+
+@dataclass(frozen=True, slots=True)
+class OutboxRecord:
+    id: uuid.UUID
+    event_type: str
+    aggregate_type: str
+    aggregate_id: uuid.UUID
+    aggregate_generation: int | None
+    payload: dict[str, object]
+    created_at: datetime
+    published_at: datetime | None
+    attempt_count: int
+    last_error: str | None
+
 
 class OutboxPort(Protocol):
     def enqueue(
@@ -82,6 +132,22 @@ class OutboxPort(Protocol):
         aggregate_generation: int | None,
         payload: dict[str, object],
     ) -> uuid.UUID: ...
+
+    def list_pending(self, limit: int = 100) -> list[OutboxRecord]: ...
+
+    def mark_published(self, event_id: uuid.UUID) -> None: ...
+
+    def mark_failed(self, event_id: uuid.UUID, error: str) -> None: ...
+
+
+class PurgePort(Protocol):
+    def purge_resource(
+        self,
+        *,
+        resource_id: uuid.UUID,
+        source_generation: int,
+        reason: str,
+    ) -> None: ...
 
 
 class ContentUnitOfWork(Protocol):
@@ -96,5 +162,8 @@ class ContentUnitOfWork(Protocol):
 
     @property
     def outbox(self) -> OutboxPort: ...
+
+    @property
+    def purge(self) -> PurgePort: ...
 
     def commit(self) -> None: ...

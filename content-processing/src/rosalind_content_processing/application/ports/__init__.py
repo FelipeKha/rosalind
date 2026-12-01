@@ -12,7 +12,9 @@ from rosalind_content_processing.application.ports.extraction import (
     EmailContextPort,
     ExtractionPort,
     OutboxPort,
+    OutboxRecord,
     ProfilePort,
+    PurgePort,
     RunState,
 )
 from rosalind_content_processing.application.ports.html import HtmlParser
@@ -29,7 +31,9 @@ __all__ = [
     "HtmlParser",
     "MimeParser",
     "OutboxPort",
+    "OutboxRecord",
     "ProfilePort",
+    "PurgePort",
     "RawMessageReader",
     "RunState",
 ]
