@@ -49,6 +49,12 @@ class EmailRepositoryPort(Protocol):
         self, email_id: uuid.UUID, *, raw_object_key: str, raw_sha256: str
     ) -> None: ...
 
+    def mark_capture_failed(self, email_id: uuid.UUID, error: str) -> None: ...
+
+    def list_pending_capture(
+        self, source_account_id: uuid.UUID, limit: int = 100
+    ) -> list[EmailCaptureView]: ...
+
     def upsert_envelope(
         self,
         source_account_id: uuid.UUID,

@@ -11,6 +11,7 @@ from rosalind_source_integration.application.services.outbox_relay import (
     OutboxRelay,
 )
 from rosalind_source_integration.application.services.raw_capture import (
+    CaptureBatchOutcome,
     CaptureOutcome,
     CaptureStatus,
     RawMessageCapture,
@@ -18,6 +19,7 @@ from rosalind_source_integration.application.services.raw_capture import (
 )
 
 __all__ = [
+    "CaptureBatchOutcome",
     "CaptureOutcome",
     "CaptureStatus",
     "EmailSyncService",

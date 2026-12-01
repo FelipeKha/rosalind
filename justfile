@@ -191,6 +191,35 @@ contracts-check:
 
 
 # ==============================================================================
+# Content processing service (compute plane)
+# ==============================================================================
+
+content-processing-install:
+    cd content-processing && uv sync
+
+content-processing-format:
+    cd content-processing && just format
+
+content-processing-lint:
+    cd content-processing && just lint
+
+content-processing-typecheck:
+    cd content-processing && just typecheck
+
+content-processing-test:
+    cd content-processing && just test
+
+content-processing-check:
+    cd content-processing && just check
+
+content-processing-migrate:
+    cd content-processing && just migrate
+
+content-processing-worker:
+    cd content-processing && just worker
+
+
+# ==============================================================================
 # Database management service (migrations)
 # ==============================================================================
 
@@ -318,6 +347,7 @@ check:
     just contracts-check
     just database-management-check
     just source-integration-check
+    just content-processing-check
     just cli-format
     just cli-check
     just mail-check
@@ -333,6 +363,7 @@ ci:
     just contracts-check
     just database-management-check
     just source-integration-check
+    just content-processing-check
     just cli-check
     just mail-check
     just roundcube-check

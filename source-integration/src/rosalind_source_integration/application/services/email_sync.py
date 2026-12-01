@@ -46,6 +46,14 @@ class EmailSyncService:
         account_id: uuid.UUID,
         environment_id: uuid.UUID,
     ) -> SyncOutcome:
+        existing = uow.sync_states.get(account_id, _EMAIL)
+        if (
+            existing is not None
+            and existing.state_token is not None
+            and existing.initial_sync_status == "completed"
+        ):
+            return SyncOutcome()
+
         mailboxes = list(await connector.get_mailboxes())
         uow.mailboxes.upsert_many(account_id, mailboxes)
 

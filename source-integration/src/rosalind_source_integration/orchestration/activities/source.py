@@ -1,0 +1,151 @@
+"""Source-integration activities.
+
+Activities own all external I/O: resolving the environment, JMAP, PostgreSQL,
+object storage and Temporal handoff. Workflows only pass identifiers.
+For local development the connector uses the configured single account; a
+per-account credential resolver is a later refinement.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from rosalind_contracts import EventType
+from temporalio import activity
+
+from rosalind_source_integration.adapters.outbound.environments import (
+    ControlEnvironmentResolver,
+)
+from rosalind_source_integration.adapters.outbound.jmap import JmapClient
+from rosalind_source_integration.adapters.outbound.object_storage import (
+    S3ObjectStorage,
+)
+from rosalind_source_integration.adapters.outbound.persistence import (
+    SourceUnitOfWork,
+    create_session_factory,
+)
+from rosalind_source_integration.adapters.outbound.temporal_publisher import (
+    TemporalEventPublisher,
+    get_temporal_client,
+)
+from rosalind_source_integration.application.ports.environments import (
+    DataEnvironment,
+)
+from rosalind_source_integration.application.services.email_sync import (
+    EmailSyncService,
+    SyncOutcome,
+)
+from rosalind_source_integration.application.services.outbox_relay import OutboxRelay
+from rosalind_source_integration.application.services.raw_capture import (
+    CaptureBatchOutcome,
+    RawMessageCapture,
+)
+from rosalind_source_integration.config import settings
+from rosalind_source_integration.orchestration.contracts import (
+    CapturePendingInput,
+    DispatchOutboxInput,
+    IncrementalSyncInput,
+    InitialSyncInput,
+)
+
+
+def _resolve(environment_id: uuid.UUID) -> DataEnvironment:
+    resolver = ControlEnvironmentResolver(
+        control_database_url=settings.control_database_url,
+        admin_database_url=settings.database_admin_url,
+    )
+    return resolver.resolve(environment_id)
+
+
+def _connector() -> JmapClient:
+    return JmapClient(
+        base_url=settings.jmap_base_url,
+        username=settings.jmap_username,
+        password=settings.jmap_password,
+        timeout_seconds=settings.jmap_timeout_seconds,
+        verify_tls=settings.jmap_verify_tls,
+        query_page_size=settings.jmap_query_page_size,
+        max_get_batch=settings.jmap_max_get_batch,
+        max_message_bytes=settings.jmap_max_message_bytes,
+        rewrite_session_urls=settings.jmap_rewrite_session_urls,
+    )
+
+
+def _storage() -> S3ObjectStorage:
+    return S3ObjectStorage(
+        bucket=settings.s3_bucket,
+        endpoint_url=settings.s3_endpoint,
+        access_key=settings.s3_access_key,
+        secret_key=settings.s3_secret_key,
+        region=settings.s3_region,
+    )
+
+
+@activity.defn
+async def sync_initial(request: InitialSyncInput) -> SyncOutcome:
+    environment = _resolve(request.environment_id)
+    factory = create_session_factory(environment.database_url)
+    async with _connector() as connector:
+        with SourceUnitOfWork(factory) as unit:
+            return await EmailSyncService(
+                page_limit=settings.jmap_query_page_size
+            ).initial_sync(
+                unit,
+                connector,
+                account_id=request.account_id,
+                environment_id=request.environment_id,
+            )
+
+
+@activity.defn
+async def sync_incremental(request: IncrementalSyncInput) -> SyncOutcome:
+    environment = _resolve(request.environment_id)
+    factory = create_session_factory(environment.database_url)
+    async with _connector() as connector:
+        with SourceUnitOfWork(factory) as unit:
+            return await EmailSyncService().sync_email_changes(
+                unit,
+                connector,
+                account_id=request.account_id,
+                environment_id=request.environment_id,
+            )
+
+
+@activity.defn
+async def capture_pending(request: CapturePendingInput) -> CaptureBatchOutcome:
+    environment = _resolve(request.environment_id)
+    factory = create_session_factory(environment.database_url)
+    capture = RawMessageCapture(
+        _storage(), max_message_bytes=settings.jmap_max_message_bytes
+    )
+    async with _connector() as connector:
+        with SourceUnitOfWork(factory) as unit:
+            return await capture.capture_pending(
+                environment=environment,
+                connector=connector,
+                uow=unit,
+                account_id=request.account_id,
+                limit=request.limit,
+            )
+
+
+@activity.defn
+async def dispatch_outbox(request: DispatchOutboxInput) -> int:
+    environment = _resolve(request.environment_id)
+    factory = create_session_factory(environment.database_url)
+    client = await get_temporal_client()
+    publisher = TemporalEventPublisher(
+        client,
+        id_prefix=f"content:{request.environment_id}",
+        task_queue=settings.content_task_queue,
+        workflow_types={
+            EventType.SOURCE_EMAIL_RAW_CAPTURED.value: (
+                settings.process_email_workflow_type
+            ),
+            EventType.SOURCE_EMAIL_DESTROYED.value: (
+                settings.delete_email_content_workflow_type
+            ),
+        },
+    )
+    with SourceUnitOfWork(factory) as unit:
+        return await OutboxRelay(publisher).relay(unit, limit=request.limit)

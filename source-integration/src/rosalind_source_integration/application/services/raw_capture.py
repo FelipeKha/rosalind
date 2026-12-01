@@ -50,6 +50,15 @@ class CaptureOutcome:
     size_bytes: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class CaptureBatchOutcome:
+    captured: int = 0
+    already_captured: int = 0
+    skipped: int = 0
+    stale: int = 0
+    failed: int = 0
+
+
 def raw_object_key(environment: DataEnvironment, record: EmailCaptureView) -> str:
     prefix = environment.object_prefix.rstrip("/")
     return (
@@ -142,3 +151,36 @@ class RawMessageCapture:
             raw_sha256=content_hash,
             size_bytes=len(buffer),
         )
+
+    async def capture_pending(
+        self,
+        *,
+        environment: DataEnvironment,
+        connector: RawMessageDownloader,
+        uow: UnitOfWork,
+        account_id: uuid.UUID,
+        limit: int = 50,
+    ) -> CaptureBatchOutcome:
+        counters = {
+            "captured": 0,
+            "already_captured": 0,
+            "skipped": 0,
+            "stale": 0,
+            "failed": 0,
+        }
+        for view in uow.emails.list_pending_capture(account_id, limit):
+            try:
+                outcome = await self.capture(
+                    environment=environment,
+                    connector=connector,
+                    uow=uow,
+                    email_id=view.id,
+                    expected_generation=view.source_generation,
+                )
+            except RawMessageTooLarge as exc:
+                uow.emails.mark_capture_failed(view.id, str(exc))
+                uow.commit()
+                counters["failed"] += 1
+                continue
+            counters[outcome.status.value] += 1
+        return CaptureBatchOutcome(**counters)

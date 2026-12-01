@@ -245,19 +245,29 @@ class EmailRepository:
 
     def get_capture_view(self, email_id: uuid.UUID) -> EmailCaptureView | None:
         row = self._session.get(models.Email, email_id)
-        if row is None:
-            return None
-        return EmailCaptureView(
-            id=row.id,
-            source_account_id=row.source_account_id,
-            source_email_id=row.source_email_id,
-            source_blob_id=row.source_blob_id,
-            source_status=row.source_status,
-            source_generation=row.source_generation,
-            raw_capture_status=row.raw_capture_status,
-            raw_object_key=row.raw_object_key,
-            raw_sha256=row.raw_sha256,
-        )
+        return None if row is None else _capture_view(row)
+
+    def list_pending_capture(
+        self, source_account_id: uuid.UUID, limit: int = 100
+    ) -> list[EmailCaptureView]:
+        rows = self._session.scalars(
+            select(models.Email)
+            .where(
+                models.Email.source_account_id == source_account_id,
+                models.Email.raw_capture_status == "pending",
+                models.Email.source_status == "active",
+                models.Email.source_blob_id.is_not(None),
+            )
+            .order_by(models.Email.created_at)
+            .limit(limit)
+        ).all()
+        return [_capture_view(row) for row in rows]
+
+    def mark_capture_failed(self, email_id: uuid.UUID, error: str) -> None:
+        row = self._require(email_id)
+        row.raw_capture_status = "failed"
+        row.source_metadata = {**row.source_metadata, "capture_error": error}
+        self._session.flush()
 
     def get_by_source_id(
         self, source_account_id: uuid.UUID, source_email_id: str
@@ -376,6 +386,20 @@ class OutboxRepository:
             )
             for row in rows
         ]
+
+
+def _capture_view(row: models.Email) -> EmailCaptureView:
+    return EmailCaptureView(
+        id=row.id,
+        source_account_id=row.source_account_id,
+        source_email_id=row.source_email_id,
+        source_blob_id=row.source_blob_id,
+        source_status=row.source_status,
+        source_generation=row.source_generation,
+        raw_capture_status=row.raw_capture_status,
+        raw_object_key=row.raw_object_key,
+        raw_sha256=row.raw_sha256,
+    )
 
 
 def _participants(email: SourceEmail) -> list[dict[str, object]]:

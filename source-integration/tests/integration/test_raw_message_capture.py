@@ -198,3 +198,43 @@ async def test_capture_fences_stale_generation_and_enforces_size() -> None:
                     expected_generation=1,
                 )
         assert storage.objects == {}
+
+
+async def test_capture_pending_processes_all_pending_emails() -> None:
+    from testcontainers.community.postgres import PostgresContainer
+
+    with PostgresContainer("postgres:16", driver="psycopg") as postgres:
+        url = postgres.get_connection_url()
+        _migrate(url)
+        factory = create_session_factory(url)
+
+        with SourceUnitOfWork(factory) as unit:
+            account = unit.accounts.add(
+                environment_id=_ACTIVE_ENVIRONMENT.id,
+                source_type="stalwart_jmap",
+                account_name="alice",
+                endpoint_reference="http://stalwart",
+                credential_secret_ref="secret/source/alice",
+                provider_account_id="acc-pending",
+            )
+            unit.emails.upsert_envelope(
+                account.id, SourceEmail(source_object_id="pe1", blob_id="b1")
+            )
+            unit.emails.upsert_envelope(
+                account.id, SourceEmail(source_object_id="pe2", blob_id="b2")
+            )
+            unit.commit()
+            account_id = account.id
+
+        storage = FakeStorage()
+        capture = RawMessageCapture(storage, max_message_bytes=1024)
+        with SourceUnitOfWork(factory) as unit:
+            outcome = await capture.capture_pending(
+                environment=_ACTIVE_ENVIRONMENT,
+                connector=FakeConnector(b"raw message"),
+                uow=unit,
+                account_id=account_id,
+                limit=10,
+            )
+        assert outcome.captured == 2
+        assert len(storage.objects) == 2

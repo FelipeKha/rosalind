@@ -10,8 +10,17 @@ from temporalio.worker import Worker
 
 from rosalind_source_integration.config import settings
 from rosalind_source_integration.logging import configure_logging
-from rosalind_source_integration.orchestration.activities import ping
-from rosalind_source_integration.orchestration.workflows import PingWorkflow
+from rosalind_source_integration.orchestration.activities import (
+    capture_pending,
+    dispatch_outbox,
+    ping,
+    sync_incremental,
+    sync_initial,
+)
+from rosalind_source_integration.orchestration.workflows import (
+    PingWorkflow,
+    SourceAccountWorkflow,
+)
 
 logger = logging.getLogger("rosalind.source_integration.worker")
 
@@ -24,8 +33,14 @@ async def run_worker() -> None:
     worker = Worker(
         client,
         task_queue=settings.temporal_task_queue_jmap_io,
-        workflows=[PingWorkflow],
-        activities=[ping],
+        workflows=[PingWorkflow, SourceAccountWorkflow],
+        activities=[
+            ping,
+            sync_initial,
+            sync_incremental,
+            capture_pending,
+            dispatch_outbox,
+        ],
     )
     logger.info(
         "worker_started",
