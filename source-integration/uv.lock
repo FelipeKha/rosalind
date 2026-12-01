@@ -863,6 +863,20 @@ wheels = [
 ]
 
 [[package]]
+name = "rosalind-contracts"
+version = "0.1.0"
+source = { editable = "../contracts" }
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = ">=1.15.0" },
+    { name = "pytest", specifier = ">=9.0.0" },
+    { name = "ruff", specifier = ">=0.16.6" },
+]
+
+[[package]]
 name = "rosalind-source-integration"
 version = "0.1.0"
 source = { editable = "." }
@@ -872,6 +886,7 @@ dependencies = [
     { name = "httpx" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic-settings" },
+    { name = "rosalind-contracts" },
     { name = "sqlalchemy" },
     { name = "temporalio" },
 ]
@@ -893,6 +908,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2.0" },
     { name = "pydantic-settings", specifier = ">=2.6.0" },
+    { name = "rosalind-contracts", editable = "../contracts" },
     { name = "sqlalchemy", specifier = ">=2.0.0" },
     { name = "temporalio", specifier = ">=1.9.0" },
 ]

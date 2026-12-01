@@ -165,6 +165,55 @@ source-integration-worker:
 
 
 # ==============================================================================
+# Shared contracts
+# ==============================================================================
+
+contracts-install:
+    cd contracts && uv sync
+
+contracts-format:
+    cd contracts && just format
+
+contracts-lint:
+    cd contracts && just lint
+
+contracts-typecheck:
+    cd contracts && just typecheck
+
+contracts-test:
+    cd contracts && just test
+
+contracts-check:
+    cd contracts && just check
+
+
+# ==============================================================================
+# Database management service (migrations)
+# ==============================================================================
+
+database-management-install:
+    cd database-management && uv sync
+
+database-management-format:
+    cd database-management && just format
+
+database-management-lint:
+    cd database-management && just lint
+
+database-management-typecheck:
+    cd database-management && just typecheck
+
+database-management-test:
+    cd database-management && just test
+
+database-management-check:
+    cd database-management && just check
+
+database-management-migrate:
+    cd database-management && just migrate
+
+
+# ==============================================================================
 # Policy service
 # ==============================================================================
 
@@ -263,6 +312,8 @@ secrets:
 check:
     just backend-format
     just backend-check
+    just contracts-check
+    just database-management-check
     just cli-format
     just cli-check
     just mail-check
@@ -275,6 +326,8 @@ check:
 
 ci:
     just backend-check
+    just contracts-check
+    just database-management-check
     just cli-check
     just mail-check
     just roundcube-check
