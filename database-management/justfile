@@ -28,3 +28,6 @@ migrate:
 
 revision *ARGS:
     uv run alembic revision --autogenerate {{ARGS}}
+
+worker:
+    uv run python -m rosalind_database_management.adapters.inbound.worker

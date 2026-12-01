@@ -9,7 +9,7 @@ revision strings.
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 SUPPORTED_MANIFEST_VERSIONS = frozenset({1})
@@ -96,6 +96,41 @@ class Manifest:
         if len(order) != len(self.components):
             raise ManifestError("component dependencies contain a cycle")
         return tuple(order)
+
+
+def order_components(
+    components: Sequence[ManifestComponent],
+) -> tuple[ManifestComponent, ...]:
+    """Order a set of components so dependencies come first."""
+    by_name = {component.name: component for component in components}
+    if len(by_name) != len(components):
+        raise ManifestError("duplicate component names")
+
+    indegree = {name: 0 for name in by_name}
+    dependents: dict[str, list[str]] = {name: [] for name in by_name}
+    for component in components:
+        for dependency in component.depends_on:
+            if dependency not in by_name:
+                raise ManifestError(
+                    f"component {component.name!r} depends on unknown "
+                    f"component {dependency!r}"
+                )
+            dependents[dependency].append(component.name)
+            indegree[component.name] += 1
+
+    ready = deque(name for name in by_name if indegree[name] == 0)
+    order: list[str] = []
+    while ready:
+        name = ready.popleft()
+        order.append(name)
+        for dependent in dependents[name]:
+            indegree[dependent] -= 1
+            if indegree[dependent] == 0:
+                ready.append(dependent)
+
+    if len(order) != len(by_name):
+        raise ManifestError("component dependencies contain a cycle")
+    return tuple(by_name[name] for name in order)
 
 
 def _parse_component(name: str, raw: object) -> ManifestComponent:

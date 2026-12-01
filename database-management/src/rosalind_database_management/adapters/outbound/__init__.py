@@ -16,8 +16,17 @@ from rosalind_database_management.adapters.outbound.control_environments import 
     ControlEnvironmentResolver,
     EnvironmentNotFoundError,
 )
+from rosalind_database_management.adapters.outbound.control_registry import (
+    ControlEnvironmentRegistry,
+)
 from rosalind_database_management.adapters.outbound.environment_catalog import (
     DirectoryEnvironmentCatalog,
+)
+from rosalind_database_management.adapters.outbound.executor_applier import (
+    ExecutorMigrationApplier,
+)
+from rosalind_database_management.adapters.outbound.postgres_admin import (
+    PostgresDatabaseAdmin,
 )
 from rosalind_database_management.adapters.outbound.schema_preflight import (
     SchemaValidationError,
@@ -30,9 +39,12 @@ __all__ = [
     "AdvisoryLockTimeout",
     "AlembicRevisionCatalog",
     "AlembicRunner",
+    "ControlEnvironmentRegistry",
     "ControlEnvironmentResolver",
     "DirectoryEnvironmentCatalog",
     "EnvironmentNotFoundError",
+    "ExecutorMigrationApplier",
+    "PostgresDatabaseAdmin",
     "SchemaValidationError",
     "acquire_migration_lock",
     "ensure_service_schema",

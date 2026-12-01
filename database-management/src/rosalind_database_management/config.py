@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     # image (``<catalog_root>/<component_key>``).
     catalog_root: str = "/app/migrations"
 
+    # How long a migration runner waits for the per-database advisory lock.
+    migration_lock_timeout_seconds: float = 30.0
+
     # Temporal orchestrator (shared cluster; not the schema source of truth).
     temporal_address: str = "127.0.0.1:7233"
     temporal_namespace: str = "default"
