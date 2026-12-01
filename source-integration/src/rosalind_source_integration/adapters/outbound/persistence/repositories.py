@@ -8,7 +8,6 @@ owns the transaction through the unit of work.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy import delete, select
@@ -16,15 +15,12 @@ from sqlalchemy.orm import Session
 
 from rosalind_source_integration.adapters.outbound.persistence import models
 from rosalind_source_integration.adapters.outbound.persistence.base import utcnow
-from rosalind_source_integration.application.ports.unit_of_work import EmailCaptureView
+from rosalind_source_integration.application.ports.unit_of_work import (
+    EmailCaptureView,
+    EmailUpsertResult,
+    SyncStateView,
+)
 from rosalind_source_integration.domain import OutboxEvent, SourceEmail, SourceMailbox
-
-
-@dataclass(frozen=True, slots=True)
-class EmailUpsert:
-    id: uuid.UUID
-    source_generation: int
-    created: bool
 
 
 class SourceAccountRepository:
@@ -77,7 +73,7 @@ class SyncStateRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
 
-    def get(
+    def _get_model(
         self, source_account_id: uuid.UUID, object_type: str
     ) -> models.SourceSyncState | None:
         statement = select(models.SourceSyncState).where(
@@ -85,6 +81,17 @@ class SyncStateRepository:
             models.SourceSyncState.object_type == object_type,
         )
         return self._session.scalars(statement).first()
+
+    def get(
+        self, source_account_id: uuid.UUID, object_type: str
+    ) -> SyncStateView | None:
+        row = self._get_model(source_account_id, object_type)
+        if row is None:
+            return None
+        return SyncStateView(
+            state_token=row.state_token,
+            initial_sync_status=row.initial_sync_status,
+        )
 
     def upsert(
         self,
@@ -96,8 +103,8 @@ class SyncStateRepository:
         initial_sync_cursor: dict[str, object] | None = None,
         last_successful_sync_at: datetime | None = None,
         last_error_code: str | None = None,
-    ) -> models.SourceSyncState:
-        row = self.get(source_account_id, object_type)
+    ) -> SyncStateView:
+        row = self._get_model(source_account_id, object_type)
         if row is None:
             row = models.SourceSyncState(
                 source_account_id=source_account_id,
@@ -116,7 +123,10 @@ class SyncStateRepository:
         if last_error_code is not None:
             row.last_error_code = last_error_code
         self._session.flush()
-        return row
+        return SyncStateView(
+            state_token=row.state_token,
+            initial_sync_status=row.initial_sync_status,
+        )
 
 
 class MailboxRepository:
@@ -177,9 +187,14 @@ class EmailRepository:
         email: SourceEmail,
         *,
         content_fingerprint: str | None = None,
-    ) -> EmailUpsert:
+    ) -> EmailUpsertResult:
         row = self.get_by_source_id(source_account_id, email.source_object_id)
         created = row is None
+        content_changed = created or (
+            content_fingerprint is not None
+            and row is not None
+            and row.source_fingerprint != content_fingerprint
+        )
         if row is None:
             row = models.Email(
                 source_account_id=source_account_id,
@@ -210,8 +225,10 @@ class EmailRepository:
             ):
                 row.source_generation += 1
             row.source_fingerprint = content_fingerprint
+        if content_changed and email.blob_id is not None:
+            row.raw_capture_status = "pending"
         self._session.flush()
-        return EmailUpsert(
+        return EmailUpsertResult(
             id=row.id,
             source_generation=row.source_generation,
             created=created,
@@ -219,6 +236,12 @@ class EmailRepository:
 
     def get(self, email_id: uuid.UUID) -> models.Email | None:
         return self._session.get(models.Email, email_id)
+
+    def internal_id_for(
+        self, source_account_id: uuid.UUID, source_email_id: str
+    ) -> uuid.UUID | None:
+        row = self.get_by_source_id(source_account_id, source_email_id)
+        return None if row is None else row.id
 
     def get_capture_view(self, email_id: uuid.UUID) -> EmailCaptureView | None:
         row = self._session.get(models.Email, email_id)

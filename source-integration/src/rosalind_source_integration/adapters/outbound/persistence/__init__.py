@@ -17,7 +17,6 @@ from rosalind_source_integration.adapters.outbound.persistence.models import (
 )
 from rosalind_source_integration.adapters.outbound.persistence.repositories import (
     EmailRepository,
-    EmailUpsert,
     MailboxRepository,
     OutboxRepository,
     SourceAccountRepository,
@@ -36,7 +35,6 @@ __all__ = [
     "Email",
     "EmailMailbox",
     "EmailRepository",
-    "EmailUpsert",
     "Mailbox",
     "MailboxRepository",
     "OutboxEvent",

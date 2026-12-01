@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
-from rosalind_source_integration.domain import OutboxEvent
+from rosalind_source_integration.domain import OutboxEvent, SourceEmail, SourceMailbox
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,12 +29,71 @@ class EmailCaptureView:
     raw_sha256: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class EmailUpsertResult:
+    id: uuid.UUID
+    source_generation: int
+    created: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SyncStateView:
+    state_token: str | None
+    initial_sync_status: str
+
+
 class EmailRepositoryPort(Protocol):
     def get_capture_view(self, email_id: uuid.UUID) -> EmailCaptureView | None: ...
 
     def mark_raw_captured(
         self, email_id: uuid.UUID, *, raw_object_key: str, raw_sha256: str
     ) -> None: ...
+
+    def upsert_envelope(
+        self,
+        source_account_id: uuid.UUID,
+        email: SourceEmail,
+        *,
+        content_fingerprint: str | None = None,
+    ) -> EmailUpsertResult: ...
+
+    def internal_id_for(
+        self, source_account_id: uuid.UUID, source_email_id: str
+    ) -> uuid.UUID | None: ...
+
+    def replace_mailboxes(
+        self, email_id: uuid.UUID, mailbox_ids: list[uuid.UUID]
+    ) -> None: ...
+
+    def mark_destroyed(self, email_id: uuid.UUID, *, reason: str) -> int: ...
+
+
+class MailboxRepositoryPort(Protocol):
+    def upsert_many(
+        self, source_account_id: uuid.UUID, mailboxes: list[SourceMailbox]
+    ) -> dict[str, uuid.UUID]: ...
+
+    def by_source_ids(
+        self, source_account_id: uuid.UUID, own_ids: set[str]
+    ) -> dict[str, uuid.UUID]: ...
+
+
+class SyncStateRepositoryPort(Protocol):
+    def get(
+        self, source_account_id: uuid.UUID, object_type: str
+    ) -> SyncStateView | None: ...
+
+    def upsert(
+        self,
+        *,
+        source_account_id: uuid.UUID,
+        object_type: str,
+        state_token: str | None = None,
+        initial_sync_status: str | None = None,
+        initial_sync_cursor: dict[str, object] | None = None,
+        last_successful_sync_at: datetime | None = None,
+        last_error_code: str | None = None,
+    ) -> SyncStateView: ...
 
 
 class OutboxRepositoryPort(Protocol):
@@ -59,6 +119,12 @@ class UnitOfWork(Protocol):
     # covariantly; a plain mutable attribute would be invariant.
     @property
     def emails(self) -> EmailRepositoryPort: ...
+
+    @property
+    def mailboxes(self) -> MailboxRepositoryPort: ...
+
+    @property
+    def sync_states(self) -> SyncStateRepositoryPort: ...
 
     @property
     def outbox(self) -> OutboxRepositoryPort: ...
