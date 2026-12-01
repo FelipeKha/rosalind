@@ -163,6 +163,9 @@ source-integration-temporal-down:
 source-integration-worker:
     cd source-integration && just worker
 
+source-integration-migrate:
+    cd source-integration && just migrate
+
 
 # ==============================================================================
 # Shared contracts
@@ -314,6 +317,7 @@ check:
     just backend-check
     just contracts-check
     just database-management-check
+    just source-integration-check
     just cli-format
     just cli-check
     just mail-check
@@ -328,6 +332,7 @@ ci:
     just backend-check
     just contracts-check
     just database-management-check
+    just source-integration-check
     just cli-check
     just mail-check
     just roundcube-check

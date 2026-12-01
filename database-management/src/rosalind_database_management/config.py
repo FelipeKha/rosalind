@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     )
     environment_database_prefix: str = "rosalind_env_"
 
+    # Root of the bundled per-service migration environments in the migrator
+    # image (``<catalog_root>/<component_key>``).
+    catalog_root: str = "/app/migrations"
+
     # Temporal orchestrator (shared cluster; not the schema source of truth).
     temporal_address: str = "127.0.0.1:7233"
     temporal_namespace: str = "default"
