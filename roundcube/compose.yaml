@@ -1,0 +1,62 @@
+name: rosalind-roundcube
+
+services:
+  roundcube-db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${ROUNDCUBE_DB_USER:-roundcube}
+      POSTGRES_PASSWORD: ${ROUNDCUBE_DB_PASSWORD:-roundcube}
+      POSTGRES_DB: ${ROUNDCUBE_DB_NAME:-roundcube}
+      ALICE_EMAIL: ${ALICE_EMAIL:-alice@alice.rosalind.test}
+      BOB_EMAIL: ${BOB_EMAIL:-bob@bob.rosalind.test}
+    ports:
+      - "127.0.0.1:${ROUNDCUBE_DB_PORT:-5434}:5432"
+    volumes:
+      - roundcube_db_data:/var/lib/postgresql
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - mail
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${ROUNDCUBE_DB_USER:-roundcube} -d ${ROUNDCUBE_DB_NAME:-roundcube}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  roundcube:
+    image: roundcube/roundcubemail:1.7.7-apache
+    depends_on:
+      roundcube-db:
+        condition: service_healthy
+    environment:
+      ROUNDCUBEMAIL_DB_TYPE: pgsql
+      ROUNDCUBEMAIL_DB_HOST: roundcube-db
+      ROUNDCUBEMAIL_DB_PORT: "5432"
+      ROUNDCUBEMAIL_DB_USER: ${ROUNDCUBE_DB_USER:-roundcube}
+      ROUNDCUBEMAIL_DB_PASSWORD: ${ROUNDCUBE_DB_PASSWORD:-roundcube}
+      ROUNDCUBEMAIL_DB_NAME: ${ROUNDCUBE_DB_NAME:-roundcube}
+      ROUNDCUBEMAIL_DEFAULT_HOST: mail-alice
+      ROUNDCUBEMAIL_DEFAULT_PORT: "143"
+      ROUNDCUBEMAIL_SMTP_SERVER: mail-alice
+      ROUNDCUBEMAIL_SMTP_PORT: "587"
+      ROUNDCUBEMAIL_PLUGINS: virtuser_query,archive,zipdownload
+      ROUNDCUBEMAIL_SKIN: elastic
+    ports:
+      - "127.0.0.1:${ROUNDCUBE_PORT:-8081}:80"
+    volumes:
+      - ./config:/var/roundcube/config:ro
+      - roundcube_temp:/tmp/roundcube-temp
+    networks:
+      - mail
+
+networks:
+  mail:
+    external: true
+    name: rosalind-mail
+
+volumes:
+  roundcube_db_data:
+  roundcube_temp:
