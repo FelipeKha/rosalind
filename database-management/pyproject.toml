@@ -1,0 +1,52 @@
+[project]
+name = "rosalind-database-management"
+version = "0.1.0"
+description = "Rosalind database migration management (compute plane)"
+requires-python = ">=3.14"
+dependencies = [
+    "alembic>=1.16.0",
+    "psycopg[binary]>=3.2.0",
+    "pydantic-settings>=2.6.0",
+    "pyyaml>=6.0.0",
+    "sqlalchemy>=2.0.0",
+    "temporalio>=1.9.0",
+]
+
+[project.scripts]
+rosalind-migrate = "rosalind_database_management.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.12.12,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.15.0",
+    "pytest>=9.0.0",
+    "pytest-asyncio>=0.25.0",
+    "ruff>=0.16.6",
+    "testcontainers>=4.15.0",
+    "types-PyYAML>=6.0.0",
+]
+
+[tool.mypy]
+python_version = "3.14"
+check_untyped_defs = true
+disallow_untyped_defs = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["temporalio.*", "testcontainers.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]

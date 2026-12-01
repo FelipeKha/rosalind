@@ -44,14 +44,27 @@ class Settings(BaseSettings):
     temporal_task_queue_capture: str = "source-capture"
     temporal_task_queue_environments: str = "source-environments"
 
+    # Downstream content-processing handoff (workflow types registered by that
+    # service). The relay starts these workflows; it does not run them here.
+    content_task_queue: str = "content-processing"
+    process_email_workflow_type: str = "ProcessEmailWorkflow"
+    delete_email_content_workflow_type: str = "DeleteEmailContentWorkflow"
+
+    # Account sync loop tuning.
+    sync_poll_seconds: int = 300
+    capture_batch_limit: int = 50
+    outbox_batch_limit: int = 100
+
     # Per-user data environments.
     database_admin_url: str = (
         "postgresql+psycopg://rosalind:rosalind@localhost:5432/postgres"
     )
     control_database_url: str = (
-        "postgresql+psycopg://rosalind:rosalind@localhost:5432/rosalind_source_control"
+        "postgresql+psycopg://rosalind:rosalind@localhost:5432/rosalind_control"
     )
     environment_database_prefix: str = "rosalind_env_"
+    environment_object_prefix_template: str = "envs/{environment_id}"
+    secret_namespace_template: str = "rosalind/env/{environment_id}"
 
     # Per-environment object storage (prefixes under one bucket for local dev).
     s3_bucket: str = "rosalind"

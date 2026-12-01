@@ -163,6 +163,87 @@ source-integration-temporal-down:
 source-integration-worker:
     cd source-integration && just worker
 
+source-integration-migrate:
+    cd source-integration && just migrate
+
+
+# ==============================================================================
+# Shared contracts
+# ==============================================================================
+
+contracts-install:
+    cd contracts && uv sync
+
+contracts-format:
+    cd contracts && just format
+
+contracts-lint:
+    cd contracts && just lint
+
+contracts-typecheck:
+    cd contracts && just typecheck
+
+contracts-test:
+    cd contracts && just test
+
+contracts-check:
+    cd contracts && just check
+
+
+# ==============================================================================
+# Content processing service (compute plane)
+# ==============================================================================
+
+content-processing-install:
+    cd content-processing && uv sync
+
+content-processing-format:
+    cd content-processing && just format
+
+content-processing-lint:
+    cd content-processing && just lint
+
+content-processing-typecheck:
+    cd content-processing && just typecheck
+
+content-processing-test:
+    cd content-processing && just test
+
+content-processing-check:
+    cd content-processing && just check
+
+content-processing-migrate:
+    cd content-processing && just migrate
+
+content-processing-worker:
+    cd content-processing && just worker
+
+
+# ==============================================================================
+# Database management service (migrations)
+# ==============================================================================
+
+database-management-install:
+    cd database-management && uv sync
+
+database-management-format:
+    cd database-management && just format
+
+database-management-lint:
+    cd database-management && just lint
+
+database-management-typecheck:
+    cd database-management && just typecheck
+
+database-management-test:
+    cd database-management && just test
+
+database-management-check:
+    cd database-management && just check
+
+database-management-migrate:
+    cd database-management && just migrate
+
 
 # ==============================================================================
 # Policy service
@@ -263,6 +344,10 @@ secrets:
 check:
     just backend-format
     just backend-check
+    just contracts-check
+    just database-management-check
+    just source-integration-check
+    just content-processing-check
     just cli-format
     just cli-check
     just mail-check
@@ -275,6 +360,10 @@ check:
 
 ci:
     just backend-check
+    just contracts-check
+    just database-management-check
+    just source-integration-check
+    just content-processing-check
     just cli-check
     just mail-check
     just roundcube-check

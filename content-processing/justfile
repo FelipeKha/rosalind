@@ -1,0 +1,33 @@
+# Rosalind Content Processing Service — task runner
+
+set dotenv-load := true
+
+default:
+    @just --list
+
+install:
+    uv sync
+
+format:
+    uv run ruff format .
+
+lint:
+    uv run ruff format --check .
+    uv run ruff check .
+
+typecheck:
+    uv run mypy .
+
+test:
+    uv run pytest
+
+check: lint typecheck test
+
+migrate:
+    uv run alembic upgrade head
+
+revision *ARGS:
+    uv run alembic revision --autogenerate {{ARGS}}
+
+worker:
+    uv run python -m rosalind_content_processing.adapters.inbound.worker

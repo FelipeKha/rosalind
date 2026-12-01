@@ -19,6 +19,28 @@ from rosalind_source_integration.domain import (
 )
 
 
+class RawMessageDownloader(Protocol):
+    """The one capability raw capture needs from a source connector."""
+
+    def download_raw_message(
+        self, *, source_email_id: str, blob_id: str
+    ) -> AsyncIterator[bytes]: ...
+
+
+class SyncConnector(Protocol):
+    """The capabilities the email sync use case needs from a connector."""
+
+    async def get_mailboxes(self) -> Sequence[SourceMailbox]: ...
+
+    async def get_email_state(self) -> str: ...
+
+    async def list_emails(self, *, position: int, limit: int) -> EmailPage: ...
+
+    async def get_emails(self, source_ids: Sequence[str]) -> Sequence[SourceEmail]: ...
+
+    async def get_email_changes(self, since_state: str) -> SourceChangePage: ...
+
+
 class SourceConnector(Protocol):
     async def discover(self) -> SourceCapabilities: ...
 
