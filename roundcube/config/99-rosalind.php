@@ -8,9 +8,9 @@ $config['virtuser_query'] = [
 
 // Fallback used only if the lookup returns no row.
 $config['imap_host'] = 'mail-alice';
-$config['imap_port'] = 143;
 
-// %h resolves to the IMAP host chosen above, so SMTP follows the same profile.
-$config['smtp_server'] = '%h';
-$config['smtp_port'] = 587;
+// Roundcube 1.7 uses smtp_host (not smtp_server). %h resolves to the IMAP
+// host selected by virtuser_query, so SMTP follows the same profile. The
+// default SMTP port is 587.
+$config['smtp_host'] = '%h';
 $config['smtp_user'] = '%u';

@@ -7,6 +7,7 @@ import http.cookiejar
 import os
 import re
 import sys
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -37,7 +38,9 @@ def load_env() -> dict[str, str]:
     return env
 
 
-def login(base_url: str, email: str, password: str) -> None:
+def login(
+    base_url: str, email: str, password: str
+) -> urllib.request.OpenerDirector:
     jar = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(jar)
@@ -65,16 +68,85 @@ def login(base_url: str, email: str, password: str) -> None:
     if "_task=mail" not in response.geturl() or "Inbox" not in body:
         raise RuntimeError(f"login did not reach the inbox for {email}")
 
+    return opener
+
+
+def send_via_roundcube(
+    opener: urllib.request.OpenerDirector,
+    base_url: str,
+    recipient: str,
+    subject: str,
+) -> None:
+    html = (
+        opener.open(f"{base_url}/?_task=mail&_action=compose", timeout=15)
+        .read()
+        .decode()
+    )
+
+    compose_id = re.search(r'name="_id" value="([^"]+)"', html)
+    token = re.search(r'name="_token" value="([^"]+)"', html)
+    sender = re.search(
+        r'<select name="_from".*?<option value="([^"]+)"', html, re.S
+    )
+    if not compose_id or not token or not sender:
+        raise RuntimeError("could not read the Roundcube compose form")
+
+    payload = urllib.parse.urlencode(
+        {
+            "_token": token.group(1),
+            "_task": "mail",
+            "_action": "send",
+            "_id": compose_id.group(1),
+            "_attachments": "",
+            "_from": sender.group(1),
+            "_to": recipient,
+            "_subject": subject,
+            "_message": "Roundcube smoke test message.",
+            "_is_html": "0",
+            "_framed": "1",
+            "_draft_saveid": "",
+            "_draft": "",
+            "_unlock": "loading",
+            "_lang": "en",
+        }
+    ).encode()
+
+    response = opener.open(
+        f"{base_url}/?_task=mail&_action=send", payload, timeout=30
+    )
+    body = response.read().decode()
+    if "Message sent successfully" not in body:
+        raise RuntimeError(
+            f"Roundcube did not confirm sending to {recipient}"
+        )
+
 
 def main() -> int:
     env = load_env()
     base_url = env["ROUNDCUBE_URL"].rstrip("/")
 
     print(f"Logging in as {env['ALICE_EMAIL']}...")
-    login(base_url, env["ALICE_EMAIL"], env["ALICE_PASSWORD"])
+    alice = login(base_url, env["ALICE_EMAIL"], env["ALICE_PASSWORD"])
 
     print(f"Logging in as {env['BOB_EMAIL']}...")
-    login(base_url, env["BOB_EMAIL"], env["BOB_PASSWORD"])
+    bob = login(base_url, env["BOB_EMAIL"], env["BOB_PASSWORD"])
+
+    stamp = int(time.time())
+    print(f"Sending as Bob to {env['ALICE_EMAIL']}...")
+    send_via_roundcube(
+        bob,
+        base_url,
+        env["ALICE_EMAIL"],
+        f"rosalind-roundcube-bob-{stamp}",
+    )
+
+    print(f"Sending as Alice to {env['BOB_EMAIL']}...")
+    send_via_roundcube(
+        alice,
+        base_url,
+        env["BOB_EMAIL"],
+        f"rosalind-roundcube-alice-{stamp}",
+    )
 
     print("Roundcube smoke test passed.")
     return 0
