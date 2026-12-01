@@ -1,0 +1,42 @@
+# Rosalind Source Integration Service — task runner
+
+set dotenv-load := true
+
+default:
+    @just --list
+
+install:
+    uv sync
+
+format:
+    uv run ruff format .
+
+lint:
+    uv run ruff format --check .
+    uv run ruff check .
+
+typecheck:
+    uv run mypy .
+
+test:
+    uv run pytest
+
+check: lint typecheck test
+
+migrate:
+    uv run alembic upgrade head
+
+revision *ARGS:
+    uv run alembic revision --autogenerate {{ARGS}}
+
+jmap-probe:
+    uv run python scripts/probe_jmap.py
+
+worker:
+    uv run python -m rosalind_source_integration.adapters.inbound.worker
+
+temporal-up:
+    docker compose up -d
+
+temporal-down:
+    docker compose down
