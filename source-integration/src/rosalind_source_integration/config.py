@@ -49,9 +49,11 @@ class Settings(BaseSettings):
         "postgresql+psycopg://rosalind:rosalind@localhost:5432/postgres"
     )
     control_database_url: str = (
-        "postgresql+psycopg://rosalind:rosalind@localhost:5432/rosalind_source_control"
+        "postgresql+psycopg://rosalind:rosalind@localhost:5432/rosalind_control"
     )
     environment_database_prefix: str = "rosalind_env_"
+    environment_object_prefix_template: str = "envs/{environment_id}"
+    secret_namespace_template: str = "rosalind/env/{environment_id}"
 
     # Per-environment object storage (prefixes under one bucket for local dev).
     s3_bucket: str = "rosalind"

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from rosalind_source_integration.adapters.outbound.persistence import models
 from rosalind_source_integration.adapters.outbound.persistence.base import utcnow
+from rosalind_source_integration.application.ports.unit_of_work import EmailCaptureView
 from rosalind_source_integration.domain import OutboxEvent, SourceEmail, SourceMailbox
 
 
@@ -216,6 +217,25 @@ class EmailRepository:
             created=created,
         )
 
+    def get(self, email_id: uuid.UUID) -> models.Email | None:
+        return self._session.get(models.Email, email_id)
+
+    def get_capture_view(self, email_id: uuid.UUID) -> EmailCaptureView | None:
+        row = self._session.get(models.Email, email_id)
+        if row is None:
+            return None
+        return EmailCaptureView(
+            id=row.id,
+            source_account_id=row.source_account_id,
+            source_email_id=row.source_email_id,
+            source_blob_id=row.source_blob_id,
+            source_status=row.source_status,
+            source_generation=row.source_generation,
+            raw_capture_status=row.raw_capture_status,
+            raw_object_key=row.raw_object_key,
+            raw_sha256=row.raw_sha256,
+        )
+
     def get_by_source_id(
         self, source_account_id: uuid.UUID, source_email_id: str
     ) -> models.Email | None:
@@ -295,6 +315,21 @@ class OutboxRepository:
         self._session.add(row)
         self._session.flush()
         return row.id
+
+    def mark_published(self, event_id: uuid.UUID) -> None:
+        row = self._session.get(models.OutboxEvent, event_id)
+        if row is None:
+            raise LookupError(f"outbox event {event_id} not found")
+        row.published_at = utcnow()
+        self._session.flush()
+
+    def mark_failed(self, event_id: uuid.UUID, error: str) -> None:
+        row = self._session.get(models.OutboxEvent, event_id)
+        if row is None:
+            raise LookupError(f"outbox event {event_id} not found")
+        row.attempt_count += 1
+        row.last_error = error
+        self._session.flush()
 
     def list_pending(self, limit: int = 100) -> list[OutboxEvent]:
         rows = self._session.scalars(

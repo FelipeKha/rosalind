@@ -1,1 +1,5 @@
-"""Application layer: use cases and the ports they depend on."""
+"""Application layer: ports and use cases."""
+
+from __future__ import annotations
+
+__all__: list[str] = []
