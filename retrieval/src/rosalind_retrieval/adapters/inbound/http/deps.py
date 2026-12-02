@@ -8,7 +8,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from rosalind_identity import AuthenticationError
 from rosalind_identity.adapters.outbound.control_postgres import (
@@ -33,9 +33,20 @@ from rosalind_retrieval.application.ports import TokenVerifier, VerifiedToken
 from rosalind_retrieval.application.search import SearchConfig, SearchService
 from rosalind_retrieval.config import Settings, settings
 
-__all__ = ["get_search_service", "get_settings", "get_verified_token"]
+__all__ = [
+    "PUBLIC_PATHS",
+    "authenticate_request",
+    "get_search_service",
+    "get_settings",
+    "get_verified_token",
+]
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+# Default-deny: every route is authenticated unless its path is listed here.
+PUBLIC_PATHS = frozenset(
+    {"/health", "/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"}
+)
 
 
 @lru_cache(maxsize=1)
@@ -119,12 +130,20 @@ def get_search_service() -> SearchService:
     )
 
 
-def get_verified_token(
+def authenticate_request(
+    request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
     authenticator: Annotated[Authenticator, Depends(get_authenticator)],
-) -> VerifiedToken:
+) -> None:
+    """Authenticate every non-public request before the route runs."""
+    if request.url.path in PUBLIC_PATHS:
+        return
+
     if not get_settings().auth_enabled:
-        return VerifiedToken(issuer="local", subject="anonymous")
+        request.state.verified_token = VerifiedToken(
+            issuer="local", subject="anonymous"
+        )
+        return
 
     token = credentials.credentials if credentials is not None else None
     try:
@@ -136,12 +155,23 @@ def get_verified_token(
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
-    return VerifiedToken(
+    request.state.verified_token = VerifiedToken(
         issuer=principal.issuer,
         subject=principal.subject,
         client_id=principal.client_id,
         scopes=principal.scopes,
     )
+
+
+def get_verified_token(request: Request) -> VerifiedToken:
+    verified = getattr(request.state, "verified_token", None)
+    if not isinstance(verified, VerifiedToken):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return verified
 
 
 VerifiedTokenDep = Annotated[VerifiedToken, Depends(get_verified_token)]

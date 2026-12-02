@@ -377,6 +377,14 @@ database-management-migrate:
 database-management-bind-principal *ARGS:
     cd database-management && uv run python -m rosalind_database_management bind-principal {{ARGS}}
 
+# Suspend/reactivate a Rosalind account by internal account id:
+#   just database-management-suspend-account --account <uuid>
+database-management-suspend-account *ARGS:
+    cd database-management && uv run python -m rosalind_database_management suspend-account {{ARGS}}
+
+database-management-activate-account *ARGS:
+    cd database-management && uv run python -m rosalind_database_management activate-account {{ARGS}}
+
 
 # ==============================================================================
 # Policy service

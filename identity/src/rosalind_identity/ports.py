@@ -19,6 +19,7 @@ __all__ = [
     "AccountRepository",
     "EnvironmentRepository",
     "SecretProvider",
+    "ServiceTokenProvider",
     "TokenVerifier",
 ]
 
@@ -51,3 +52,8 @@ class EnvironmentRepository(Protocol):
 class SecretProvider(Protocol):
     def get_secret(self, reference: str) -> str:
         """Resolve a secret reference to its value for trusted server-side use."""
+
+
+class ServiceTokenProvider(Protocol):
+    def get_token(self) -> str:
+        """Return a cached, valid service access token for this workload."""

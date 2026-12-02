@@ -36,6 +36,7 @@ def test_answer_without_a_token_is_unauthorized() -> None:
 
 
 def test_answer_maps_request_and_response() -> None:
+    app.dependency_overrides[deps.authenticate_request] = lambda: None
     app.dependency_overrides[deps.get_bearer_token] = lambda: "token"
     app.dependency_overrides[deps.get_answer_service] = FakeAnswerService
     try:

@@ -13,6 +13,9 @@ from sqlalchemy import create_engine, text
 from rosalind_database_management.adapters.outbound.control_principals import (
     ControlPrincipalRegistry,
 )
+from rosalind_database_management.application.services.account_lifecycle import (
+    AccountLifecycleService,
+)
 from rosalind_database_management.application.services.principal_binding import (
     PrincipalBindingError,
     PrincipalBindingService,
@@ -107,6 +110,35 @@ def test_bind_principal_creates_account_and_is_idempotent() -> None:
                 issuer="https://issuer.example/realms/rosalind",
                 subject="subject-2",
             )
+
+
+def test_account_lifecycle_status_is_persisted() -> None:
+    from testcontainers.community.postgres import PostgresContainer
+
+    with PostgresContainer("postgres:16", driver="psycopg") as postgres:
+        url = postgres.get_connection_url()
+        _apply_control_migrations(url)
+        environment_id = uuid.uuid4()
+        _insert_environment(url, environment_id)
+
+        registry = ControlPrincipalRegistry(url)
+        account_id = PrincipalBindingService(registry).bind(
+            environment_id=environment_id, issuer="issuer", subject="subject"
+        )
+
+        lifecycle = AccountLifecycleService(registry)
+        assert lifecycle.suspend(account_id) == "suspended"
+
+        engine = create_engine(url)
+        with engine.connect() as connection:
+            status = connection.execute(
+                text("SELECT status FROM control.accounts WHERE account_id = :id"),
+                {"id": account_id},
+            ).scalar_one()
+        engine.dispose()
+        assert status == "suspended"
+
+        assert lifecycle.activate(account_id) == "active"
 
 
 def test_bind_principal_rejects_unknown_environment() -> None:

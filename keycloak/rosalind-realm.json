@@ -33,6 +33,188 @@
         "rosalind-audience"
       ],
       "redirectUris": []
+    },
+    {
+      "clientId": "rosalind-web",
+      "name": "Rosalind Web",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "redirectUris": [
+        "http://localhost:3000/*",
+        "http://127.0.0.1:3000/*"
+      ],
+      "webOrigins": [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000"
+      ],
+      "defaultClientScopes": [
+        "basic",
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "email",
+        "rosalind-audience"
+      ],
+      "optionalClientScopes": [
+        "rag:query",
+        "retrieval:search"
+      ]
+    },
+    {
+      "clientId": "rosalind-mcp",
+      "name": "Rosalind MCP",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "redirectUris": [
+        "http://localhost:6277/*",
+        "http://127.0.0.1:6277/*"
+      ],
+      "webOrigins": [
+        "http://localhost:6277",
+        "http://127.0.0.1:6277"
+      ],
+      "defaultClientScopes": [
+        "basic",
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "email",
+        "rosalind-audience"
+      ],
+      "optionalClientScopes": [
+        "rag:query",
+        "retrieval:search"
+      ]
+    },
+    {
+      "clientId": "rosalind-control-api",
+      "name": "Rosalind Control API",
+      "enabled": true,
+      "bearerOnly": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false
+    },
+    {
+      "clientId": "stalwart-mail",
+      "name": "Stalwart Mail",
+      "enabled": true,
+      "bearerOnly": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false
+    },
+    {
+      "clientId": "roundcube-webmail",
+      "name": "Roundcube Webmail",
+      "enabled": true,
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "redirectUris": [
+        "http://localhost:8081/*",
+        "http://127.0.0.1:8081/*"
+      ],
+      "webOrigins": [
+        "http://localhost:8081",
+        "http://127.0.0.1:8081"
+      ],
+      "defaultClientScopes": [
+        "basic",
+        "web-origins",
+        "acr",
+        "profile",
+        "email",
+        "stalwart-mail-audience",
+        "urn:ietf:params:oauth:scope:mail",
+        "mail:read",
+        "mail:send"
+      ]
+    },
+    {
+      "clientId": "rosalind-source-worker",
+      "name": "Rosalind Source Worker",
+      "enabled": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": [
+        "rosalind-audience",
+        "source:sync"
+      ]
+    },
+    {
+      "clientId": "rosalind-content-worker",
+      "name": "Rosalind Content Worker",
+      "enabled": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": [
+        "rosalind-audience",
+        "content:process"
+      ]
+    },
+    {
+      "clientId": "rosalind-indexing-worker",
+      "name": "Rosalind Indexing Worker",
+      "enabled": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": [
+        "rosalind-audience",
+        "index:write"
+      ]
+    },
+    {
+      "clientId": "rosalind-migration-worker",
+      "name": "Rosalind Migration Worker",
+      "enabled": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": [
+        "rosalind-audience",
+        "database:migrate"
+      ]
+    },
+    {
+      "clientId": "rosalind-control-service",
+      "name": "Rosalind Control Service",
+      "enabled": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": [
+        "rosalind-audience",
+        "environment:read"
+      ]
     }
   ],
   "clientScopes": [
@@ -450,6 +632,142 @@
           }
         }
       ]
+    },
+    {
+      "name": "rosalind-control-audience",
+      "description": "Adds the control-plane API audience to the access token",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "rosalind-control-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "rosalind-control-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "lightweight.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "stalwart-mail-audience",
+      "description": "Adds the Stalwart mail resource audience to the access token",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "stalwart-mail-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "stalwart-mail",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "lightweight.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rag:query",
+      "description": "Ask questions through the RAG answer API",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "retrieval:search",
+      "description": "Search a user's canonical data through the retrieval API",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "environment:read",
+      "description": "Resolve account and environment metadata",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "source:sync",
+      "description": "Synchronise a connected source",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "content:process",
+      "description": "Extract and normalise source content",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "index:write",
+      "description": "Write chunks and embeddings for an environment",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "database:migrate",
+      "description": "Apply database migrations to an environment",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "urn:ietf:params:oauth:scope:mail",
+      "description": "Interoperable mail scope recognized by Stalwart",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "mail:read",
+      "description": "Read mail through a validated mail resource",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "mail:send",
+      "description": "Submit mail through a validated mail resource",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
     }
   ]
 }

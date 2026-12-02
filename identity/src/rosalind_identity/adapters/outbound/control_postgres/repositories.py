@@ -132,6 +132,20 @@ class ControlEnvironmentRepository:
     ) -> None:
         self._engine = engine or create_engine(control_database_url, pool_pre_ping=True)
 
+    def resolve_active_database(self, environment_id: uuid.UUID) -> str:
+        """Return an active environment's database locator.
+
+        Used by trusted workers that receive an environment id from durable
+        orchestration. The id is treated as a lookup key: active status is
+        re-checked here, never assumed from the event payload.
+        """
+        row = self._by_id(environment_id)
+        if row is None:
+            raise EnvironmentNotFoundError(str(environment_id))
+        if row["status"] != "active":
+            raise EnvironmentNotActiveError(str(environment_id))
+        return str(row["database_name"])
+
     def resolve_for_account(
         self,
         account_id: uuid.UUID,

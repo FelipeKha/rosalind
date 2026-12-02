@@ -16,3 +16,6 @@ class PrincipalRegistry(Protocol):
         self, environment_id: uuid.UUID, account_id: uuid.UUID
     ) -> None:
         """Bind an environment to an account, rejecting conflicting rebinds."""
+
+    def set_account_status(self, account_id: uuid.UUID, status: str) -> None:
+        """Set a Rosalind account's lifecycle status."""

@@ -42,6 +42,7 @@ def test_search_without_a_token_is_unauthorized() -> None:
 
 
 def test_search_maps_request_and_response() -> None:
+    app.dependency_overrides[deps.authenticate_request] = lambda: None
     app.dependency_overrides[deps.get_verified_token] = lambda: VerifiedToken(
         issuer="iss", subject="sub"
     )

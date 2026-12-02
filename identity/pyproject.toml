@@ -5,6 +5,7 @@ description = "Rosalind shared identity, authentication and environment resoluti
 requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.115.0",
+    "httpx>=0.28.0",
     "psycopg[binary]>=3.2.0",
     "pyjwt[crypto]>=2.9.0",
     "sqlalchemy>=2.0.0",
@@ -19,6 +20,7 @@ dev = [
     "mypy>=1.15.0",
     "pytest>=9.0.0",
     "ruff>=0.16.6",
+    "testcontainers>=4.15.0",
 ]
 
 [tool.mypy]
