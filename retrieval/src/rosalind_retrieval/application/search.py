@@ -19,6 +19,7 @@ from rosalind_retrieval.application.ports import (
     EvidenceMeta,
     PrincipalResolver,
     QueryEmbedder,
+    Reranker,
     RetrievalHit,
     RetrievalUnitOfWork,
     UnitOfWorkFactory,
@@ -47,6 +48,7 @@ _WARNING_INDEX_UNAVAILABLE = "index_unavailable"
 _WARNING_MODE_DEGRADED = "mode_degraded"
 _WARNING_QUERY_TRUNCATED = "query_truncated"
 _WARNING_LIMIT_CLAMPED = "limit_clamped"
+_WARNING_RERANK_SKIPPED = "rerank_skipped"
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +67,9 @@ class SearchConfig:
     index_version: str
     embedding_model_id: str
     embedding_dimensions: int
+    reranker: str | None = None
+    rerank_k: int = 0
+    rerank_max_input_tokens: int = 512
 
 
 class SearchService:
@@ -76,12 +81,14 @@ class SearchService:
         environment_resolver: EnvironmentResolver,
         uow_factory: UnitOfWorkFactory,
         embedder: QueryEmbedder | None,
+        reranker: Reranker | None = None,
     ) -> None:
         self._config = config
         self._principals = principal_resolver
         self._environments = environment_resolver
         self._uow_factory = uow_factory
         self._embedder = embedder
+        self._reranker = reranker
 
     def search(self, token: VerifiedToken, request: SearchRequest) -> SearchResponse:
         warnings: list[SearchWarning] = []
@@ -367,29 +374,74 @@ class SearchService:
             max_chunks_per_item=self._config.max_chunks_per_item,
             fused_k=self._config.fused_k,
         )
-        window = candidates[: self._config.window_k]
+        if not candidates:
+            return _empty(
+                request_id, environment, mode_effective, warnings, fingerprint
+            )
+
+        rerank_head = self._config.rerank_k if self._reranker is not None else 0
+        head_size = min(len(candidates), max(self._config.window_k, rerank_head))
+        head = candidates[:head_size]
+        metadata = uow.hydrate(
+            chunk_ids=tuple(candidate.chunk_id for candidate in head),
+            source_account_ids=scope,
+            include_trash_spam=filters.include_trash_spam,
+        )
+        available = [candidate for candidate in head if candidate.chunk_id in metadata]
+        score_by_chunk: dict[uuid.UUID, float] = {}
+        ordered_candidates = available
+
+        if self._reranker is not None and available:
+            rerank_query = semantic_text or lexical_text or ""
+            passages = tuple(
+                _truncate_passage(
+                    metadata[candidate.chunk_id].text,
+                    self._config.rerank_max_input_tokens,
+                )
+                for candidate in available
+            )
+            try:
+                scores = self._reranker.rerank(rerank_query, passages)
+            except Exception:
+                warnings.append(
+                    SearchWarning(
+                        code=_WARNING_RERANK_SKIPPED,
+                        message="reranking unavailable; returning fused order",
+                    )
+                )
+            else:
+                if len(scores) != len(available):
+                    warnings.append(
+                        SearchWarning(
+                            code=_WARNING_RERANK_SKIPPED,
+                            message=(
+                                "reranker returned an invalid number of scores; "
+                                "returning fused order"
+                            ),
+                        )
+                    )
+                else:
+                    pairs = sorted(
+                        zip(available, scores, strict=True),
+                        key=lambda pair: (-pair[1], pair[0].fused_rank),
+                    )
+                    ordered_candidates = [pair[0] for pair in pairs]
+                    score_by_chunk = {pair[0].chunk_id: pair[1] for pair in pairs}
+
+        window = ordered_candidates[: self._config.window_k]
         if not window:
             return _empty(
                 request_id, environment, mode_effective, warnings, fingerprint
             )
 
-        metadata = uow.hydrate(
-            chunk_ids=tuple(candidate.chunk_id for candidate in window),
-            source_account_ids=scope,
-            include_trash_spam=filters.include_trash_spam,
-        )
-        score_by_chunk = {
-            candidate.chunk_id: candidate.fused_score for candidate in window
-        }
         ordered = [
             _to_evidence(
                 metadata[candidate.chunk_id],
-                score=score_by_chunk.get(candidate.chunk_id),
+                score=score_by_chunk.get(candidate.chunk_id, candidate.fused_score),
                 view=request.view,
                 config=self._config,
             )
             for candidate in window
-            if candidate.chunk_id in metadata
         ]
         grouped = _group(ordered, request.group_by)
         if request.sort in (SortOrder.DATE_DESC, SortOrder.DATE_ASC):
@@ -445,6 +497,13 @@ class SearchService:
         if profile.dimensions is not None and profile.dimensions != embedder.dimensions:
             return False
         return True
+
+
+def _truncate_passage(text: str, max_tokens: int) -> str:
+    max_chars = max(1, max_tokens) * 4
+    if len(text) <= max_chars:
+        return text
+    return text[:max_chars]
 
 
 def _has_filter(filters: SearchFilters) -> bool:

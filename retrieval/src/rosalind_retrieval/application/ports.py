@@ -21,6 +21,9 @@ __all__ = [
     "ListResult",
     "PrincipalResolver",
     "QueryEmbedder",
+    "RerankBackendError",
+    "RerankError",
+    "Reranker",
     "RetrievalHit",
     "RetrievalUnitOfWork",
     "TokenVerifier",
@@ -103,6 +106,22 @@ class QueryEmbedder(Protocol):
     def dimensions(self) -> int: ...
 
     def embed_query(self, text: str) -> list[float]: ...
+
+
+class RerankError(Exception):
+    """Reranking could not produce a valid result (invalid input/response)."""
+
+
+class RerankBackendError(RerankError):
+    """A transient reranker failure (timeout, outage) that should degrade."""
+
+
+class Reranker(Protocol):
+    @property
+    def version(self) -> str: ...
+
+    def rerank(self, query: str, passages: tuple[str, ...]) -> tuple[float, ...]:
+        """Score each passage against the query; higher is better."""
 
 
 class RetrievalUnitOfWork(Protocol):

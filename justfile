@@ -349,6 +349,11 @@ database-management-check:
 database-management-migrate:
     cd database-management && just migrate
 
+# Bind a validated Keycloak principal to an existing environment:
+#   just database-management-bind-principal --environment <uuid> --issuer <iss> --subject <sub>
+database-management-bind-principal *ARGS:
+    cd database-management && uv run python -m rosalind_database_management bind-principal {{ARGS}}
+
 
 # ==============================================================================
 # Policy service

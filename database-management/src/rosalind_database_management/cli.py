@@ -9,12 +9,16 @@ from __future__ import annotations
 
 import argparse
 import sys
+import uuid
 from collections.abc import Sequence
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from rosalind_database_management.adapters.outbound.alembic_runner import (
     AlembicRevisionCatalog,
+)
+from rosalind_database_management.adapters.outbound.control_principals import (
+    ControlPrincipalRegistry,
 )
 from rosalind_database_management.adapters.outbound.environment_catalog import (
     DirectoryEnvironmentCatalog,
@@ -24,6 +28,10 @@ from rosalind_database_management.application.manifest_loader import (
 )
 from rosalind_database_management.application.services.manifest_validation import (
     validate_manifest,
+)
+from rosalind_database_management.application.services.principal_binding import (
+    PrincipalBindingError,
+    PrincipalBindingService,
 )
 from rosalind_database_management.config import settings
 from rosalind_database_management.domain.manifest import ManifestError
@@ -58,6 +66,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
     plan = sub.add_parser("plan", help="print the dependency-ordered migration plan")
     plan.add_argument("manifest", type=Path)
+
+    bind = sub.add_parser(
+        "bind-principal",
+        help="bind a validated Keycloak (issuer, subject) to an environment",
+    )
+    bind.add_argument("--environment", required=True, type=uuid.UUID)
+    bind.add_argument("--issuer", required=True)
+    bind.add_argument("--subject", required=True)
 
     return parser
 
@@ -103,6 +119,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"invalid manifest: {exc}", file=sys.stderr)
             return 1
 
+    if args.command == "bind-principal":
+        return _bind_principal(args)
+
     if args.command is None:
         parser.print_help()
         return 0
@@ -112,6 +131,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     for planned in _PLANNED:
         print(f"  rosalind-migrate {planned}", file=sys.stderr)
     return 2
+
+
+def _bind_principal(args: argparse.Namespace) -> int:
+    service = PrincipalBindingService(
+        ControlPrincipalRegistry(settings.control_database_url)
+    )
+    try:
+        account_id = service.bind(
+            environment_id=args.environment,
+            issuer=args.issuer,
+            subject=args.subject,
+        )
+    except PrincipalBindingError as exc:
+        print(f"invalid binding: {exc}", file=sys.stderr)
+        return 1
+    print(f"bound {args.issuer}/{args.subject} to account {account_id}")
+    return 0
 
 
 if __name__ == "__main__":

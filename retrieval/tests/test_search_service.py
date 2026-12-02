@@ -9,6 +9,7 @@ from rosalind_retrieval.application.ports import (
     EvidenceMeta,
     ListResult,
     QueryEmbedder,
+    Reranker,
     RetrievalHit,
     VerifiedToken,
 )
@@ -188,16 +189,25 @@ def _config() -> SearchConfig:
         index_version="test",
         embedding_model_id="fake-model",
         embedding_dimensions=3,
+        reranker=None,
+        rerank_k=10,
+        rerank_max_input_tokens=512,
     )
 
 
-def _service(uow: FakeUoW, *, embedder: QueryEmbedder | None = None) -> SearchService:
+def _service(
+    uow: FakeUoW,
+    *,
+    embedder: QueryEmbedder | None = None,
+    reranker: Reranker | None = None,
+) -> SearchService:
     return SearchService(
         config=_config(),
         principal_resolver=FakePrincipalResolver(),
         environment_resolver=FakeEnvironmentResolver(),
         uow_factory=lambda environment: uow,
         embedder=embedder,
+        reranker=reranker,
     )
 
 
@@ -311,3 +321,59 @@ def test_requested_source_accounts_cannot_expand_scope() -> None:
     request = _request(filters=SearchFilters(source_accounts=frozenset({uuid.uuid4()})))
     response = _service(uow).search(_token(), request)
     assert response.results == ()
+
+
+class BrokenReranker:
+    version = "fake-reranker/v1"
+
+    def rerank(self, query: str, passages: tuple[str, ...]) -> tuple[float, ...]:
+        raise RuntimeError("reranker unavailable")
+
+
+def test_reranker_reorders_by_score() -> None:
+    lexical = (
+        RetrievalHit(chunk_id=CHUNK_A, resource_id=RESOURCE_A, rank=1, score=10.0),
+        RetrievalHit(chunk_id=CHUNK_B, resource_id=RESOURCE_B, rank=2, score=8.0),
+    )
+    metas = {
+        CHUNK_A: _meta(CHUNK_A, RESOURCE_A),
+        CHUNK_B: _meta(CHUNK_B, RESOURCE_B),
+    }
+
+    class ScoreByResource:
+        version = "fake-reranker/v1"
+
+        def rerank(self, query: str, passages: tuple[str, ...]) -> tuple[float, ...]:
+            return tuple(0.9 if i == 1 else 0.1 for i, _passage in enumerate(passages))
+
+    uow = FakeUoW(lexical=lexical, metas=metas)
+    response = _service(uow, reranker=ScoreByResource()).search(
+        _token(), _request(query="invoice", mode=SearchMode.LEXICAL)
+    )
+
+    assert [item.resource_id for item in response.results] == [
+        RESOURCE_B,
+        RESOURCE_A,
+    ]
+    assert response.results[0].score == 0.9
+
+
+def test_reranker_failure_falls_back_to_fused_order() -> None:
+    lexical = (
+        RetrievalHit(chunk_id=CHUNK_A, resource_id=RESOURCE_A, rank=1, score=10.0),
+        RetrievalHit(chunk_id=CHUNK_B, resource_id=RESOURCE_B, rank=2, score=8.0),
+    )
+    metas = {
+        CHUNK_A: _meta(CHUNK_A, RESOURCE_A),
+        CHUNK_B: _meta(CHUNK_B, RESOURCE_B),
+    }
+    uow = FakeUoW(lexical=lexical, metas=metas)
+    response = _service(uow, reranker=BrokenReranker()).search(
+        _token(), _request(query="invoice", mode=SearchMode.LEXICAL)
+    )
+
+    assert [item.resource_id for item in response.results] == [
+        RESOURCE_A,
+        RESOURCE_B,
+    ]
+    assert {warning.code for warning in response.warnings} == {"rerank_skipped"}

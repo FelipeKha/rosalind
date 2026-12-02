@@ -24,6 +24,7 @@ from rosalind_retrieval.adapters.outbound.embedding import build_embedder
 from rosalind_retrieval.adapters.outbound.persistence.uow import (
     SqlUnitOfWorkFactory,
 )
+from rosalind_retrieval.adapters.outbound.rerank import build_reranker
 from rosalind_retrieval.application.ports import TokenVerifier, VerifiedToken
 from rosalind_retrieval.application.search import SearchConfig, SearchService
 from rosalind_retrieval.config import Settings, settings
@@ -76,6 +77,9 @@ def get_search_service() -> SearchService:
         index_version=current.retrieval_service_version,
         embedding_model_id=current.embedding_model_id,
         embedding_dimensions=current.embedding_dimensions,
+        reranker=current.reranker or None,
+        rerank_k=current.rerank_k,
+        rerank_max_input_tokens=current.rerank_max_input_tokens,
     )
     return SearchService(
         config=config,
@@ -89,6 +93,7 @@ def get_search_service() -> SearchService:
         ),
         uow_factory=SqlUnitOfWorkFactory(registry),
         embedder=build_embedder(current),
+        reranker=build_reranker(current),
     )
 
 

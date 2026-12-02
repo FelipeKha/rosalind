@@ -47,6 +47,18 @@ class Settings(BaseSettings):
     snippet_max_chars: int = 800
     max_query_chars: int = 2000
 
+    # Optional cross-encoder reranking. Empty ``reranker`` disables it.
+    reranker: str = ""
+    reranker_backend: str = "flagembedding"
+    reranker_model: str = "BAAI/bge-reranker-v2-m3"
+    reranker_url: str = ""
+    reranker_device: str = "auto"
+    reranker_use_fp16: bool = False
+    reranker_max_length: int = 512
+    reranker_batch_size: int = 32
+    rerank_k: int = 30
+    rerank_max_input_tokens: int = 512
+
     # Query embedding. Must match the active indexing profile.
     embedding_model_id: str = "BAAI/bge-m3"
     embedding_dimensions: int = 1024
@@ -73,6 +85,10 @@ class Settings(BaseSettings):
             raise ValueError("fused_k cannot exceed the candidate budgets combined")
         if self.embedding_dimensions <= 0:
             raise ValueError("embedding_dimensions must be positive")
+        if self.reranker and self.rerank_k < self.window_k:
+            raise ValueError("rerank_k cannot be smaller than window_k")
+        if self.reranker and self.rerank_max_input_tokens <= 0:
+            raise ValueError("rerank_max_input_tokens must be positive")
 
 
 settings = Settings()
