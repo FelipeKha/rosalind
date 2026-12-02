@@ -1,6 +1,6 @@
 # roundcube
 
-One Roundcube webmail login for all local Stalwart profiles.
+Per-profile Roundcube webmail instances backed by Keycloak OAuth2.
 
 Roundcube is presentation software: it reads mail over IMAP and submits over
 SMTP. It does not own authoritative mailbox data. Its own PostgreSQL database
@@ -8,16 +8,16 @@ stores only Roundcube UI state (preferences, identities, sessions).
 
 ## How profile routing works
 
-The built-in `virtuser_query` plugin reads `mail_accounts` from the Roundcube
-database and sets the IMAP host for the login:
+Each beta instance has a fixed backend, because Roundcube OAuth2 requires fixed
+IMAP/SMTP hosts:
 
-| Login | Stalwart backend |
+| Instance | Stalwart backend |
 |---|---|
-| `alice@alice.rosalind.test` | `mail-alice` |
-| `bob@bob.rosalind.test` | `mail-bob` |
+| `roundcube-alice` (`8081`) | `mail-alice` |
+| `roundcube-bob` (`8082`) | `mail-bob` |
 
-SMTP uses `%h`, which resolves to the same host, so a session stays on one
-profile's Stalwart instance.
+The old `virtuser_query` mapping remains only for the password fallback path
+(`ROUNDCUBE_OAUTH_ENABLED=false`).
 
 ## Quick start
 
@@ -25,12 +25,15 @@ The email-server sub-project must be running first because both shares the
 external `rosalind-mail` Docker network.
 
 ```sh
-cp .env.example .env   # optional; compose has the same defaults
-(cd ../email-server && just up)
+(cd .. && docker compose up -d)          # Keycloak
+(cd .. && just keycloak-bootstrap)       # beta users + Roundcube secret
+(cd ../email-server && just up)          # Stalwart + OIDC directory
+cp .env.example .env                     # optional; compose has defaults
 just up
 ```
 
-Open <http://localhost:8081> and sign in with a profile's full email address.
+Open <http://localhost:8081> for Alice or <http://localhost:8082> for Bob; each
+redirects to Keycloak.
 
 Verify routing for both profiles:
 
@@ -38,26 +41,24 @@ Verify routing for both profiles:
 just smoke
 ```
 
-## OAuth2 (proof of concept, disabled by default)
+## OAuth2 with Keycloak
 
-Keycloak can act as Roundcube's OAuth2 provider, but Roundcube's documented
-OAuth2 setup requires **fixed** IMAP/SMTP hosts. That conflicts with the
-`virtuser_query` dynamic host routing used to serve several Stalwart profiles
-from one login page.
+OAuth2 requires **fixed** IMAP/SMTP hosts, so the beta runs one Roundcube per
+profile instead of the `virtuser_query` dynamic host mapping:
 
-Before enabling OAuth2, prove end-to-end:
+| URL | Backend | Keycloak user |
+|---|---|---|
+| <http://localhost:8081> | `mail-alice` | `alice@alice.rosalind.test` |
+| <http://localhost:8082> | `mail-bob` | `bob@bob.rosalind.test` |
 
-1. Keycloak login and `/index.php/login/oauth` callback succeed.
-2. Roundcube exchanges the code (`client_secret_post`) and refreshes tokens.
-3. The identity claim resolves to the correct mailbox/profile.
-4. `virtuser_query` or a replacement selects the right Stalwart instance.
-5. IMAP and SMTP XOAUTH2 authenticate to that instance.
-6. Logout, expiry and account suspension behave correctly.
+Both instances use the `roundcube-webmail` Keycloak client. The client secret is
+written to `roundcube/.env` by `just keycloak-bootstrap`; it is never committed.
+`config/99-oauth.php` enables OAuth and uses STARTTLS for IMAP/SMTP so Stalwart
+can accept XOAUTH2 tokens. The self-signed dev certificate is trusted only for
+this local beta.
 
-The scaffold at `config/99-oauth.php.example` shows the required settings.
-Copy it to `99-oauth.php` only after selecting a routing approach (a stable
-mail gateway or per-profile Roundcube). Keep the current password login until
-the full flow passes.
+`config/99-rosalind.php` keeps the old `virtuser_query` password path only for
+`ROUNDCUBE_OAUTH_ENABLED=false` debugging.
 
 ## Notes
 

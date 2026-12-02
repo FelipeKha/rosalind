@@ -8,6 +8,8 @@ x-stalwart-env: &stalwart-env
 x-stalwart-base: &stalwart-base
   image: stalwartlabs/stalwart:v1.2.2
   init: true
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
   networks:
     - mail
 
@@ -97,6 +99,7 @@ services:
         condition: service_completed_successfully
     volumes:
       - ./config/alice/config.json:/etc/stalwart/config.json:ro
+      - ./certs:/etc/stalwart/tls:ro
       - alice_data:/var/lib/stalwart
     ports:
       - "127.0.0.1:${MAIL_ALICE_IMAP_PORT:-1143}:143"
@@ -128,6 +131,7 @@ services:
       - "127.0.0.1:${MAIL_ALICE_RECOVERY_HTTP_PORT:-8182}:8080"
     volumes:
       - ./config/alice/config.json:/etc/stalwart/config.json:ro
+      - ./certs:/etc/stalwart/tls:ro
       - alice_data:/var/lib/stalwart
     networks:
       mail:
@@ -147,6 +151,7 @@ services:
         condition: service_completed_successfully
     volumes:
       - ./config/bob/config.json:/etc/stalwart/config.json:ro
+      - ./certs:/etc/stalwart/tls:ro
       - bob_data:/var/lib/stalwart
     ports:
       - "127.0.0.1:${MAIL_BOB_IMAP_PORT:-2143}:143"
@@ -178,6 +183,7 @@ services:
       - "127.0.0.1:${MAIL_BOB_RECOVERY_HTTP_PORT:-8183}:8080"
     volumes:
       - ./config/bob/config.json:/etc/stalwart/config.json:ro
+      - ./certs:/etc/stalwart/tls:ro
       - bob_data:/var/lib/stalwart
     networks:
       mail:

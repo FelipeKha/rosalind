@@ -15,7 +15,7 @@ Example (recovery instance reachable at localhost:8080):
     python3 scripts/stalwart-oidc.py \
         --url http://localhost:8080 \
         --user admin --password "$STALWART_RECOVERY_PASSWORD" \
-        --issuer-url http://keycloak:8080/realms/rosalind \
+        --issuer-url http://host.docker.internal:8080/realms/rosalind \
         --username-domain alice.rosalind.test \
         --audience stalwart-mail
 

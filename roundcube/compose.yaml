@@ -26,11 +26,13 @@ services:
       timeout: 5s
       retries: 24
 
-  roundcube:
+  roundcube-alice:
     image: roundcube/roundcubemail:1.7.7-apache
     depends_on:
       roundcube-db:
         condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       ROUNDCUBEMAIL_DB_TYPE: pgsql
       ROUNDCUBEMAIL_DB_HOST: roundcube-db
@@ -38,23 +40,57 @@ services:
       ROUNDCUBEMAIL_DB_USER: ${ROUNDCUBE_DB_USER:-roundcube}
       ROUNDCUBEMAIL_DB_PASSWORD: ${ROUNDCUBE_DB_PASSWORD:-roundcube}
       ROUNDCUBEMAIL_DB_NAME: ${ROUNDCUBE_DB_NAME:-roundcube}
-      ROUNDCUBEMAIL_DEFAULT_HOST: mail-alice
       ROUNDCUBEMAIL_DEFAULT_PORT: "143"
-      ROUNDCUBEMAIL_SMTP_SERVER: mail-alice
       ROUNDCUBEMAIL_SMTP_PORT: "587"
-      ROUNDCUBEMAIL_PLUGINS: virtuser_query,archive,zipdownload
+      ROUNDCUBEMAIL_PLUGINS: archive,zipdownload
       ROUNDCUBEMAIL_SKIN: elastic
+      ROUNDCUBE_OAUTH_ENABLED: ${ROUNDCUBE_OAUTH_ENABLED:-true}
       ROUNDCUBE_OAUTH_CLIENT_ID: ${ROUNDCUBE_OAUTH_CLIENT_ID:-roundcube-webmail}
       ROUNDCUBE_OAUTH_CLIENT_SECRET: ${ROUNDCUBE_OAUTH_CLIENT_SECRET:-}
-      ROUNDCUBE_OAUTH_AUTH_URI: ${ROUNDCUBE_OAUTH_AUTH_URI:-}
-      ROUNDCUBE_OAUTH_TOKEN_URI: ${ROUNDCUBE_OAUTH_TOKEN_URI:-}
-      ROUNDCUBE_OAUTH_IDENTITY_URI: ${ROUNDCUBE_OAUTH_IDENTITY_URI:-}
-      ROUNDCUBE_OAUTH_IMAP_HOST: ${ROUNDCUBE_OAUTH_IMAP_HOST:-}
+      ROUNDCUBE_OAUTH_AUTH_URI: ${ROUNDCUBE_OAUTH_AUTH_URI:-http://host.docker.internal:8080/realms/rosalind/protocol/openid-connect/auth}
+      ROUNDCUBE_OAUTH_TOKEN_URI: ${ROUNDCUBE_OAUTH_TOKEN_URI:-http://host.docker.internal:8080/realms/rosalind/protocol/openid-connect/token}
+      ROUNDCUBE_OAUTH_IDENTITY_URI: ${ROUNDCUBE_OAUTH_IDENTITY_URI:-http://host.docker.internal:8080/realms/rosalind/protocol/openid-connect/userinfo}
+      ROUNDCUBE_OAUTH_IMAP_HOST: tls://mail-alice
+      ROUNDCUBE_OAUTH_SMTP_HOST: tls://mail-alice
     ports:
       - "127.0.0.1:${ROUNDCUBE_PORT:-8081}:80"
     volumes:
       - ./config:/var/roundcube/config:ro
-      - roundcube_temp:/tmp/roundcube-temp
+      - roundcube_alice_temp:/tmp/roundcube-temp
+    networks:
+      - mail
+
+  roundcube-bob:
+    image: roundcube/roundcubemail:1.7.7-apache
+    depends_on:
+      roundcube-db:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      ROUNDCUBEMAIL_DB_TYPE: pgsql
+      ROUNDCUBEMAIL_DB_HOST: roundcube-db
+      ROUNDCUBEMAIL_DB_PORT: "5432"
+      ROUNDCUBEMAIL_DB_USER: ${ROUNDCUBE_DB_USER:-roundcube}
+      ROUNDCUBEMAIL_DB_PASSWORD: ${ROUNDCUBE_DB_PASSWORD:-roundcube}
+      ROUNDCUBEMAIL_DB_NAME: ${ROUNDCUBE_DB_NAME:-roundcube}
+      ROUNDCUBEMAIL_DEFAULT_PORT: "143"
+      ROUNDCUBEMAIL_SMTP_PORT: "587"
+      ROUNDCUBEMAIL_PLUGINS: archive,zipdownload
+      ROUNDCUBEMAIL_SKIN: elastic
+      ROUNDCUBE_OAUTH_ENABLED: ${ROUNDCUBE_OAUTH_ENABLED:-true}
+      ROUNDCUBE_OAUTH_CLIENT_ID: ${ROUNDCUBE_OAUTH_CLIENT_ID:-roundcube-webmail}
+      ROUNDCUBE_OAUTH_CLIENT_SECRET: ${ROUNDCUBE_OAUTH_CLIENT_SECRET:-}
+      ROUNDCUBE_OAUTH_AUTH_URI: ${ROUNDCUBE_OAUTH_AUTH_URI:-http://host.docker.internal:8080/realms/rosalind/protocol/openid-connect/auth}
+      ROUNDCUBE_OAUTH_TOKEN_URI: ${ROUNDCUBE_OAUTH_TOKEN_URI:-http://host.docker.internal:8080/realms/rosalind/protocol/openid-connect/token}
+      ROUNDCUBE_OAUTH_IDENTITY_URI: ${ROUNDCUBE_OAUTH_IDENTITY_URI:-http://host.docker.internal:8080/realms/rosalind/protocol/openid-connect/userinfo}
+      ROUNDCUBE_OAUTH_IMAP_HOST: tls://mail-bob
+      ROUNDCUBE_OAUTH_SMTP_HOST: tls://mail-bob
+    ports:
+      - "127.0.0.1:${ROUNDCUBE_BOB_PORT:-8082}:80"
+    volumes:
+      - ./config:/var/roundcube/config:ro
+      - roundcube_bob_temp:/tmp/roundcube-temp
     networks:
       - mail
 
@@ -65,4 +101,5 @@ networks:
 
 volumes:
   roundcube_db_data:
-  roundcube_temp:
+  roundcube_alice_temp:
+  roundcube_bob_temp:

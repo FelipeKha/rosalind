@@ -22,7 +22,7 @@ ps:
 
 # Follow Roundcube logs
 logs:
-    docker compose logs -f roundcube
+    docker compose logs -f roundcube-alice roundcube-bob
 
 # Verify that both profiles can log in through Roundcube
 smoke:

@@ -132,12 +132,16 @@
         "pkce.code.challenge.method": "S256"
       },
       "redirectUris": [
-        "http://localhost:8081/*",
-        "http://127.0.0.1:8081/*"
+        "http://localhost:8081/index.php/login/oauth",
+        "http://127.0.0.1:8081/index.php/login/oauth",
+        "http://localhost:8082/index.php/login/oauth",
+        "http://127.0.0.1:8082/index.php/login/oauth"
       ],
       "webOrigins": [
         "http://localhost:8081",
-        "http://127.0.0.1:8081"
+        "http://127.0.0.1:8081",
+        "http://localhost:8082",
+        "http://127.0.0.1:8082"
       ],
       "defaultClientScopes": [
         "basic",
@@ -149,6 +153,23 @@
         "urn:ietf:params:oauth:scope:mail",
         "mail:read",
         "mail:send"
+      ]
+    },
+    {
+      "clientId": "rosalind-mail-test",
+      "name": "Rosalind Mail Test (dev only)",
+      "description": "Dev-only public client used to obtain a user token for IMAP/SMTP OAuth smoke tests.",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "defaultClientScopes": [
+        "basic",
+        "profile",
+        "email",
+        "stalwart-mail-audience",
+        "urn:ietf:params:oauth:scope:mail"
       ]
     },
     {
