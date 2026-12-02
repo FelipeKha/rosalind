@@ -1,0 +1,37 @@
+# Rosalind Retrieval Service — task runner
+
+set dotenv-load := true
+
+default:
+    @just --list
+
+install:
+    uv sync
+
+install-ml:
+    uv sync --group ml
+
+format:
+    uv run ruff format .
+
+lint:
+    uv run ruff format --check .
+    uv run ruff check .
+
+typecheck:
+    uv run mypy .
+
+test:
+    uv run pytest
+
+check: lint typecheck test
+
+serve:
+    uv run uvicorn rosalind_retrieval.adapters.inbound.http.app:app \
+        --host $${ROSALIND_RET_HOST:-127.0.0.1} \
+        --port $${ROSALIND_RET_PORT:-8002}
+
+serve-ml:
+    uv run --group ml uvicorn rosalind_retrieval.adapters.inbound.http.app:app \
+        --host $${ROSALIND_RET_HOST:-127.0.0.1} \
+        --port $${ROSALIND_RET_PORT:-8002}

@@ -21,10 +21,14 @@ __all__ = [
     "CONTENT_SCHEMA",
     "ENVIRONMENT_COLUMNS",
     "INDEXING_ATTACHMENT_COLUMNS",
+    "INDEXING_CHUNK_RETRIEVAL_COLUMNS",
+    "INDEXING_EMBEDDING_COLUMNS",
+    "INDEXING_EMBEDDING_PROFILE_COLUMNS",
     "INDEXING_EXTRACTED_CONTENT_COLUMNS",
     "INDEXING_SOURCE_EMAIL_COLUMNS",
     "PROCESSABLE_SOURCE_STATUSES",
     "SOURCE_EMAILS_READ_COLUMNS",
+    "SOURCE_EMAILS_RETRIEVAL_COLUMNS",
     "SOURCE_EMAILS_TABLE",
     "SOURCE_SCHEMA",
     "AttachmentRef",
@@ -36,13 +40,19 @@ __all__ = [
     "missing_attachment_columns",
     "missing_environment_columns",
     "missing_extracted_content_columns",
+    "missing_indexing_chunk_retrieval_columns",
+    "missing_indexing_embedding_columns",
     "missing_indexing_source_email_columns",
     "missing_source_email_columns",
+    "missing_source_email_retrieval_columns",
     "verify_attachment_columns",
     "verify_environment_columns",
     "verify_extracted_content_columns",
+    "verify_indexing_chunk_retrieval_columns",
+    "verify_indexing_embedding_columns",
     "verify_indexing_source_email_columns",
     "verify_source_email_columns",
+    "verify_source_email_retrieval_columns",
 ]
 
 SOURCE_SCHEMA = "source"
@@ -112,6 +122,74 @@ INDEXING_ATTACHMENT_COLUMNS: tuple[str, ...] = (
     "detected_mime",
     "page_count",
     "truncated",
+)
+
+#: The subset of ``source.emails`` the Retrieval Service may read. It needs
+#: lifecycle state, thread identity and display metadata in addition to what
+#: indexing reads.
+SOURCE_EMAILS_RETRIEVAL_COLUMNS: tuple[str, ...] = (
+    "id",
+    "source_account_id",
+    "source_generation",
+    "source_status",
+    "deleted_at",
+    "source_thread_id",
+    "subject",
+    "sent_at",
+    "received_at",
+    "has_attachment",
+    "participants",
+    "keywords",
+)
+
+#: The subset of ``indexing.chunks`` the Retrieval Service may read.
+INDEXING_CHUNK_RETRIEVAL_COLUMNS: tuple[str, ...] = (
+    "id",
+    "resource_id",
+    "resource_type",
+    "source_account_id",
+    "content_id",
+    "source_generation",
+    "chunk_kind",
+    "attachment_id",
+    "chunking_profile_id",
+    "seq",
+    "text",
+    "text_for_index",
+    "text_sha256",
+    "token_count",
+    "language",
+    "provenance",
+    "sent_at",
+    "sender_handle",
+    "recipient_handles",
+    "participant_handles",
+    "direction",
+    "has_attachment",
+    "is_trash_or_spam",
+    "tags",
+)
+
+#: The subset of ``indexing.embeddings`` and ``indexing.embedding_profiles``
+#: the Retrieval Service may read.
+INDEXING_EMBEDDING_COLUMNS: tuple[str, ...] = (
+    "id",
+    "chunk_id",
+    "embedding_profile_id",
+    "vector",
+    "text_sha256",
+)
+
+INDEXING_EMBEDDING_PROFILE_COLUMNS: tuple[str, ...] = (
+    "id",
+    "name",
+    "model_name",
+    "model_revision",
+    "dimensions",
+    "dtype",
+    "distance_metric",
+    "normalization",
+    "status",
 )
 
 #: The subset of the control-plane environment registry services may read.
@@ -382,6 +460,52 @@ def verify_source_email_columns(columns: Iterable[str]) -> None:
         raise ContractError(
             f"{SOURCE_SCHEMA}.{SOURCE_EMAILS_TABLE} is missing contract columns: "
             + ", ".join(missing)
+        )
+
+
+def missing_source_email_retrieval_columns(columns: Iterable[str]) -> tuple[str, ...]:
+    present = set(columns)
+    return tuple(
+        name for name in SOURCE_EMAILS_RETRIEVAL_COLUMNS if name not in present
+    )
+
+
+def missing_indexing_chunk_retrieval_columns(
+    columns: Iterable[str],
+) -> tuple[str, ...]:
+    present = set(columns)
+    return tuple(
+        name for name in INDEXING_CHUNK_RETRIEVAL_COLUMNS if name not in present
+    )
+
+
+def missing_indexing_embedding_columns(columns: Iterable[str]) -> tuple[str, ...]:
+    present = set(columns)
+    return tuple(name for name in INDEXING_EMBEDDING_COLUMNS if name not in present)
+
+
+def verify_source_email_retrieval_columns(columns: Iterable[str]) -> None:
+    missing = missing_source_email_retrieval_columns(columns)
+    if missing:
+        raise ContractError(
+            f"{SOURCE_SCHEMA}.{SOURCE_EMAILS_TABLE} is missing retrieval columns: "
+            + ", ".join(missing)
+        )
+
+
+def verify_indexing_chunk_retrieval_columns(columns: Iterable[str]) -> None:
+    missing = missing_indexing_chunk_retrieval_columns(columns)
+    if missing:
+        raise ContractError(
+            "indexing.chunks is missing retrieval columns: " + ", ".join(missing)
+        )
+
+
+def verify_indexing_embedding_columns(columns: Iterable[str]) -> None:
+    missing = missing_indexing_embedding_columns(columns)
+    if missing:
+        raise ContractError(
+            "indexing.embeddings is missing retrieval columns: " + ", ".join(missing)
         )
 
 

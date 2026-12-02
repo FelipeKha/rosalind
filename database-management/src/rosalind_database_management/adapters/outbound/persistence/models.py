@@ -53,6 +53,52 @@ def _in_check(column: str, values: tuple[str, ...], name: str) -> CheckConstrain
     return CheckConstraint(f"{column} IN ({rendered})", name=name)
 
 
+class Account(Base):
+    """A Rosalind product account.
+
+    Keycloak authenticates the human; this table is only the local product
+    identity that environments and principals reference. It holds no
+    credentials and never stores profile data.
+    """
+
+    __tablename__ = "accounts"
+    __table_args__ = ({"schema": SCHEMA},)
+
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, primary_key=True, default=uuid.uuid4
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+
+class Principal(Base):
+    """Maps a validated Keycloak ``(issuer, subject)`` to a Rosalind account.
+
+    This is routing/authorization metadata, not an authentication store:
+    Rosalind never issues credentials or stores passwords. A row is created
+    just in time on the first validated token.
+    """
+
+    __tablename__ = "principals"
+    __table_args__ = (
+        UniqueConstraint("issuer", "subject", name="uq_principals_issuer_subject"),
+        Index("ix_principals_account", "account_id"),
+        {"schema": SCHEMA},
+    )
+
+    issuer: Mapped[str] = mapped_column(Text, primary_key=True)
+    subject: Mapped[str] = mapped_column(Text, primary_key=True)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey(f"{SCHEMA}.accounts.account_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+
 class Environment(Base):
     __tablename__ = "environments"
     __table_args__ = (
