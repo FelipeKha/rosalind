@@ -267,6 +267,64 @@ indexing-reconcile *ARGS:
 
 
 # ==============================================================================
+# Retrieval service (compute plane)
+# ==============================================================================
+
+retrieval-install:
+    cd retrieval && uv sync
+
+retrieval-install-ml:
+    cd retrieval && uv sync --group ml
+
+retrieval-format:
+    cd retrieval && just format
+
+retrieval-lint:
+    cd retrieval && just lint
+
+retrieval-typecheck:
+    cd retrieval && just typecheck
+
+retrieval-test:
+    cd retrieval && just test
+
+retrieval-check:
+    cd retrieval && just check
+
+retrieval-serve:
+    cd retrieval && just serve
+
+retrieval-serve-ml:
+    cd retrieval && just serve-ml
+
+
+# ==============================================================================
+# RAG service (compute plane)
+# ==============================================================================
+
+rag-install:
+    cd rag && uv sync
+
+rag-format:
+    cd rag && just format
+
+rag-lint:
+    cd rag && just lint
+
+rag-typecheck:
+    cd rag && just typecheck
+
+rag-test:
+    cd rag && just test
+
+rag-check:
+    cd rag && just check
+
+rag-serve:
+    cd rag && just serve
+
+
+# ==============================================================================
 # Database management service (migrations)
 # ==============================================================================
 
@@ -290,6 +348,11 @@ database-management-check:
 
 database-management-migrate:
     cd database-management && just migrate
+
+# Bind a validated Keycloak principal to an existing environment:
+#   just database-management-bind-principal --environment <uuid> --issuer <iss> --subject <sub>
+database-management-bind-principal *ARGS:
+    cd database-management && uv run python -m rosalind_database_management bind-principal {{ARGS}}
 
 
 # ==============================================================================
@@ -396,6 +459,8 @@ check:
     just source-integration-check
     just content-processing-check
     just indexing-check
+    just retrieval-check
+    just rag-check
     just cli-format
     just cli-check
     just mail-check
@@ -413,6 +478,8 @@ ci:
     just source-integration-check
     just content-processing-check
     just indexing-check
+    just retrieval-check
+    just rag-check
     just cli-check
     just mail-check
     just roundcube-check
