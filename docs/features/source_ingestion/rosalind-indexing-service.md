@@ -43,8 +43,15 @@ Operationally, the migrator catalog must bundle `indexing/migrations` as the
 `indexing` component (depending on `content`), and environment provisioning
 must enable the `vector` and `pg_search` extensions before migrations run.
 
-Remaining milestones from §17 (reindexing/blue-green backfill, reconciliation,
-retrieval evaluation, production hardening) are not yet implemented.
+Reindexing and activation are available as `ReindexWorkflow`,
+`ActivateProfilesWorkflow`, and `ReconcileIndexingWorkflow`, started through
+`python -m rosalind_indexing.admin` (or `just indexing-reindex`,
+`indexing-activate`, `indexing-reconcile`). A backfill builds chunks and
+embeddings under the configured profiles without changing the active profile;
+activation is an explicit, separate step.
+
+Remaining integration work: the retrieval evaluation corpus/baseline and
+production hardening (metrics dashboards, load tests, backup/restore drills).
 
 ---
 

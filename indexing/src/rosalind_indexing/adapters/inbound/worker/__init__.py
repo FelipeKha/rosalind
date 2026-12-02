@@ -11,13 +11,20 @@ from temporalio.worker import Worker
 from rosalind_indexing.config import settings
 from rosalind_indexing.logging import configure_logging
 from rosalind_indexing.orchestration.activities import (
+    activate_profiles,
     delete_indexed_resource,
     dispatch_indexing_outbox,
     index_content,
+    list_reindex_candidates,
+    reconcile_environment,
+    reindex_content,
 )
 from rosalind_indexing.orchestration.workflows import (
+    ActivateProfilesWorkflow,
     DeleteIndexedResourceWorkflow,
     IndexContentWorkflow,
+    ReconcileIndexingWorkflow,
+    ReindexWorkflow,
 )
 
 logger = logging.getLogger("rosalind.indexing.worker")
@@ -31,11 +38,21 @@ async def run_worker() -> None:
     worker = Worker(
         client,
         task_queue=settings.temporal_task_queue,
-        workflows=[IndexContentWorkflow, DeleteIndexedResourceWorkflow],
+        workflows=[
+            IndexContentWorkflow,
+            DeleteIndexedResourceWorkflow,
+            ReindexWorkflow,
+            ActivateProfilesWorkflow,
+            ReconcileIndexingWorkflow,
+        ],
         activities=[
             index_content,
+            reindex_content,
             delete_indexed_resource,
             dispatch_indexing_outbox,
+            list_reindex_candidates,
+            activate_profiles,
+            reconcile_environment,
         ],
     )
     logger.info(

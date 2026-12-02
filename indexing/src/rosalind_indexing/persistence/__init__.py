@@ -17,6 +17,7 @@ from rosalind_indexing.persistence.repositories import (
     ContentReaderRepository,
     IndexingUnitOfWork,
     OutboxRepository,
+    ReconcileRepository,
     verify_read_contracts,
 )
 from rosalind_indexing.persistence.session import create_session_factory
@@ -33,6 +34,7 @@ __all__ = [
     "IndexingRun",
     "IndexingUnitOfWork",
     "OutboxRepository",
+    "ReconcileRepository",
     "ResourceIndexState",
     "create_session_factory",
     "utcnow",

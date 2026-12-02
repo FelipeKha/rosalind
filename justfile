@@ -253,6 +253,18 @@ indexing-worker:
 indexing-worker-ml:
     cd indexing && just worker-ml
 
+# Backfill the configured profiles for an environment
+indexing-reindex *ARGS:
+    cd indexing && just reindex {{ARGS}}
+
+# Explicitly activate the configured profiles for retrieval
+indexing-activate *ARGS:
+    cd indexing && just activate {{ARGS}}
+
+# Report index inconsistencies for an environment
+indexing-reconcile *ARGS:
+    cd indexing && just reconcile {{ARGS}}
+
 
 # ==============================================================================
 # Database management service (migrations)

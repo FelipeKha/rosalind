@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     temporal_task_queue: str = "indexing"
     index_content_workflow_type: str = "IndexContentWorkflow"
     delete_indexed_resource_workflow_type: str = "DeleteIndexedResourceWorkflow"
+    reindex_workflow_type: str = "ReindexWorkflow"
+    activate_profiles_workflow_type: str = "ActivateProfilesWorkflow"
+    reconcile_workflow_type: str = "ReconcileIndexingWorkflow"
     outbox_batch_limit: int = 100
 
     # Chunking profile defaults. Versioned in the database; tune via evaluation.

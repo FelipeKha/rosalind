@@ -335,3 +335,126 @@ def test_index_update_delete_and_idempotency() -> None:
         assert deleted.deleted_chunks == 2
         assert _count(url, "SELECT count(*) FROM indexing.chunks") == 0
         assert _count(url, "SELECT count(*) FROM indexing.embeddings") == 0
+
+
+def _query_one(url: str, sql: str) -> object:
+    engine = create_engine(url)
+    with engine.connect() as connection:
+        value = connection.execute(text(sql)).scalar_one()
+    engine.dispose()
+    return value
+
+
+def test_reindex_blue_green_and_reconcile() -> None:
+    from testcontainers.community.postgres import PostgresContainer
+
+    with PostgresContainer("paradedb/paradedb:0.26.0-pg18", driver="psycopg") as pg:
+        url = pg.get_connection_url()
+        _apply_indexing_migrations(url)
+        _seed(url)
+        factory = create_session_factory(url)
+
+        first_service = _service()
+        with IndexingUnitOfWork(factory) as unit:
+            first = first_service.index(
+                uow=unit,
+                environment_id=uuid.uuid4(),
+                resource_id=RESOURCE,
+                content_id=CONTENT,
+                source_generation=3,
+                content_hash="sha256:abc",
+                content_kind="email_body",
+                attachment_id=None,
+            )
+        assert first.status == "indexed"
+        first_chunking = first.chunking_profile_id
+        assert first_chunking is not None
+        assert _count(url, "SELECT count(*) FROM indexing.chunks") == 1
+        assert str(
+            _query_one(
+                url,
+                "SELECT chunking_profile_id FROM indexing.active_profiles "
+                "WHERE resource_type = 'email'",
+            )
+        ) == str(first_chunking)
+
+        # A second, differently-configured profile is built without activating.
+        second_service = IndexContentService(
+            counter=CharCounter(),
+            params=ChunkingParams(
+                target_tokens=100,
+                max_tokens=160,
+                overlap_tokens=20,
+                min_tail_tokens=10,
+            ),
+            space=FakeEmbedder().space,
+            embedding_profile_name="fake",
+            embedder=FakeEmbedder(),
+        )
+        with IndexingUnitOfWork(factory) as unit:
+            second = second_service.index(
+                uow=unit,
+                environment_id=uuid.uuid4(),
+                resource_id=RESOURCE,
+                content_id=CONTENT,
+                source_generation=3,
+                content_hash="sha256:abc",
+                content_kind="email_body",
+                attachment_id=None,
+                activate=False,
+            )
+        assert second.status == "indexed"
+        assert second.chunking_profile_id != first_chunking
+        # Old and new representations coexist; active profile is unchanged.
+        assert _count(url, "SELECT count(*) FROM indexing.chunks") == 2
+        assert str(
+            _query_one(
+                url,
+                "SELECT chunking_profile_id FROM indexing.active_profiles "
+                "WHERE resource_type = 'email'",
+            )
+        ) == str(first_chunking)
+
+        with IndexingUnitOfWork(factory) as unit:
+            activated = second_service.activate(unit)
+        assert activated[0] == second.chunking_profile_id
+        assert str(
+            _query_one(
+                url,
+                "SELECT chunking_profile_id FROM indexing.active_profiles "
+                "WHERE resource_type = 'email'",
+            )
+        ) == str(second.chunking_profile_id)
+
+        # Reconcile the active profile: everything is present.
+        with IndexingUnitOfWork(factory) as unit:
+            chunking_id, embedding_id = second_service.ensure_profiles(unit)
+            summary = unit.reconcile.summary(
+                chunking_profile_id=chunking_id,
+                embedding_profile_id=embedding_id,
+            )
+        assert summary.missing_runs == 0
+        assert summary.empty_runs == 0
+        assert summary.residual_chunks == 0
+
+        # A new active content row without a run is reported missing.
+        engine = create_engine(url)
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO content.extracted_contents (id, resource_id, "
+                    "source_generation, content_kind, attachment_id, "
+                    "extracted_content_hash, normalised_text, is_active) VALUES "
+                    "(:id, :resource, 3, 'email_body', NULL, 'sha256:ghi', "
+                    "'Another body', true)"
+                ),
+                {"id": uuid.uuid4(), "resource": RESOURCE},
+            )
+        engine.dispose()
+        with IndexingUnitOfWork(factory) as unit:
+            chunking_id, embedding_id = second_service.ensure_profiles(unit)
+            summary = unit.reconcile.summary(
+                chunking_profile_id=chunking_id,
+                embedding_profile_id=embedding_id,
+            )
+        assert summary.missing_runs == 1

@@ -42,3 +42,56 @@ class DeleteIndexedResourceOutcome:
 @dataclass(frozen=True, slots=True)
 class DispatchOutboxInput:
     environment_id: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class ReindexCandidate:
+    resource_id: uuid.UUID
+    content_id: uuid.UUID
+    source_generation: int
+    content_hash: str
+    content_kind: str
+    attachment_id: uuid.UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class ListReindexCandidatesInput:
+    environment_id: uuid.UUID
+    after: uuid.UUID | None
+    limit: int
+
+
+@dataclass(frozen=True, slots=True)
+class ReindexCandidateBatch:
+    items: tuple[ReindexCandidate, ...]
+    next_cursor: uuid.UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class ReindexOutcome:
+    processed: int
+    indexed: int
+    skipped: int
+
+
+@dataclass(frozen=True, slots=True)
+class ActivateProfilesInput:
+    environment_id: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class ActivateProfilesOutcome:
+    chunking_profile_id: uuid.UUID
+    embedding_profile_id: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcileInput:
+    environment_id: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcileOutcome:
+    missing_runs: int
+    empty_runs: int
+    residual_chunks: int

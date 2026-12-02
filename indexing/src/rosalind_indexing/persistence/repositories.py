@@ -21,6 +21,7 @@ from rosalind_indexing.application.ports.persistence import (
     EmbeddingProfileSpec,
     EmbeddingWrite,
     OutboxRecord,
+    ReconcileSummary,
     RunState,
 )
 from rosalind_indexing.domain.chunks import ChunkDraft
@@ -94,6 +95,26 @@ class ProfileRepository:
                 embedding_profile_id=embedding_profile_id,
             )
             self._session.add(row)
+        self._session.flush()
+
+    def set_active(
+        self,
+        *,
+        resource_type: str,
+        chunking_profile_id: uuid.UUID,
+        embedding_profile_id: uuid.UUID,
+    ) -> None:
+        row = self._session.get(models.ActiveProfile, resource_type)
+        if row is None:
+            row = models.ActiveProfile(
+                resource_type=resource_type,
+                chunking_profile_id=chunking_profile_id,
+                embedding_profile_id=embedding_profile_id,
+            )
+            self._session.add(row)
+        else:
+            row.chunking_profile_id = chunking_profile_id
+            row.embedding_profile_id = embedding_profile_id
         self._session.flush()
 
 
@@ -376,6 +397,14 @@ _ATTACHMENT_SQL = text(
     "SELECT id, resource_id, source_generation, filename, detected_mime, "
     "page_count, truncated FROM content.attachments WHERE id = :id"
 )
+_ACTIVE_CONTENTS_SQL = text(
+    "SELECT id, resource_id, source_generation, content_kind, attachment_id, "
+    "extracted_content_hash, normalised_text, is_active "
+    "FROM content.extracted_contents "
+    "WHERE is_active AND content_kind IN ('email_body', 'attachment_text') "
+    "AND (:after IS NULL OR id > :after) "
+    "ORDER BY id LIMIT :limit"
+)
 
 
 class ContentReaderRepository:
@@ -400,6 +429,18 @@ class ContentReaderRepository:
         )
         return None if row is None else AttachmentRef.from_row(dict(row))
 
+    def list_active_contents(
+        self, *, after: uuid.UUID | None, limit: int
+    ) -> list[IndexableContentRef]:
+        rows = (
+            self._session.execute(
+                _ACTIVE_CONTENTS_SQL, {"after": after, "limit": limit}
+            )
+            .mappings()
+            .all()
+        )
+        return [IndexableContentRef.from_row(dict(row)) for row in rows]
+
 
 def verify_read_contracts(session: Session) -> None:
     """Fail fast if the source/content columns indexing depends on are absent."""
@@ -417,6 +458,59 @@ def verify_read_contracts(session: Session) -> None:
         column["name"]
         for column in inspector.get_columns("attachments", schema="content")
     )
+
+
+class ReconcileRepository:
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def summary(
+        self,
+        *,
+        chunking_profile_id: uuid.UUID,
+        embedding_profile_id: uuid.UUID,
+    ) -> ReconcileSummary:
+        params = {
+            "chunking_profile_id": chunking_profile_id,
+            "embedding_profile_id": embedding_profile_id,
+        }
+        missing_runs = self._session.execute(
+            text(
+                "SELECT count(*) FROM content.extracted_contents ec "
+                "WHERE ec.is_active "
+                "AND ec.content_kind IN ('email_body', 'attachment_text') "
+                "AND NOT EXISTS ("
+                "  SELECT 1 FROM indexing.indexing_runs r "
+                "  WHERE r.content_id = ec.id "
+                "  AND r.chunking_profile_id = :chunking_profile_id "
+                "  AND r.embedding_profile_id = :embedding_profile_id "
+                "  AND r.status = 'completed'"
+                ")"
+            ),
+            params,
+        ).scalar_one()
+        empty_runs = self._session.execute(
+            text(
+                "SELECT count(*) FROM indexing.indexing_runs "
+                "WHERE chunking_profile_id = :chunking_profile_id "
+                "AND embedding_profile_id = :embedding_profile_id "
+                "AND status = 'completed' AND chunk_count = 0"
+            ),
+            params,
+        ).scalar_one()
+        residual_chunks = self._session.execute(
+            text(
+                "SELECT count(*) FROM indexing.chunks c "
+                "JOIN indexing.resource_index_state s "
+                "ON s.resource_id = c.resource_id "
+                "WHERE s.availability_status <> 'active'"
+            )
+        ).scalar_one()
+        return ReconcileSummary(
+            missing_runs=int(missing_runs),
+            empty_runs=int(empty_runs),
+            residual_chunks=int(residual_chunks),
+        )
 
 
 def _chunk_row(draft: ChunkDraft) -> models.Chunk:
@@ -458,6 +552,7 @@ class IndexingUnitOfWork:
         self.runs = RunRepository(self.session)
         self.state = ResourceStateRepository(self.session)
         self.outbox = OutboxRepository(self.session)
+        self.reconcile = ReconcileRepository(self.session)
 
     def __enter__(self) -> IndexingUnitOfWork:
         return self

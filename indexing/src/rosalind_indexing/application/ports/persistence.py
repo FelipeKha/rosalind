@@ -60,12 +60,27 @@ class OutboxRecord:
     last_error: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class ReconcileSummary:
+    missing_runs: int = 0
+    empty_runs: int = 0
+    residual_chunks: int = 0
+
+
 class ProfileRepository(Protocol):
     def get_or_create_chunking(self, spec: ChunkingProfileSpec) -> uuid.UUID: ...
 
     def get_or_create_embedding(self, spec: EmbeddingProfileSpec) -> uuid.UUID: ...
 
     def ensure_active(
+        self,
+        *,
+        resource_type: str,
+        chunking_profile_id: uuid.UUID,
+        embedding_profile_id: uuid.UUID,
+    ) -> None: ...
+
+    def set_active(
         self,
         *,
         resource_type: str,
@@ -135,6 +150,15 @@ class ResourceStateRepository(Protocol):
     ) -> None: ...
 
 
+class ReconcileRepository(Protocol):
+    def summary(
+        self,
+        *,
+        chunking_profile_id: uuid.UUID,
+        embedding_profile_id: uuid.UUID,
+    ) -> ReconcileSummary: ...
+
+
 class OutboxPort(Protocol):
     def enqueue(
         self,
@@ -174,6 +198,9 @@ class IndexingUnitOfWork(Protocol):
 
     @property
     def outbox(self) -> OutboxPort: ...
+
+    @property
+    def reconcile(self) -> ReconcileRepository: ...
 
     def commit(self) -> None: ...
 

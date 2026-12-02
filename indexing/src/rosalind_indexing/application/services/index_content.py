@@ -57,6 +57,37 @@ class IndexContentService:
     def version(self) -> str:
         return index_version(self._counter.version, self._params)
 
+    def ensure_profiles(self, uow: IndexingUnitOfWork) -> tuple[uuid.UUID, uuid.UUID]:
+        version = self.version
+        chunking_profile_id = uow.profiles.get_or_create_chunking(
+            ChunkingProfileSpec(
+                name="email",
+                version=version,
+                resource_type="email",
+                configuration=_chunk_config(self._params, version),
+                configuration_hash=version,
+            )
+        )
+        embedding_profile_id = uow.profiles.get_or_create_embedding(
+            EmbeddingProfileSpec(
+                name=self._embedding_profile_name,
+                space=self._space,
+                tokenizer_revision=self._counter.version,
+            )
+        )
+        return chunking_profile_id, embedding_profile_id
+
+    def activate(self, uow: IndexingUnitOfWork) -> tuple[uuid.UUID, uuid.UUID]:
+        """Explicitly activate the configured profiles for new retrieval."""
+        chunking_profile_id, embedding_profile_id = self.ensure_profiles(uow)
+        uow.profiles.set_active(
+            resource_type="email",
+            chunking_profile_id=chunking_profile_id,
+            embedding_profile_id=embedding_profile_id,
+        )
+        uow.commit()
+        return chunking_profile_id, embedding_profile_id
+
     def index(
         self,
         *,
@@ -68,6 +99,7 @@ class IndexContentService:
         content_hash: str,
         content_kind: str,
         attachment_id: uuid.UUID | None,
+        activate: bool = True,
     ) -> IndexingOutcome:
         email = uow.content.get_email(resource_id)
         content = uow.content.get_content(content_id)
@@ -98,22 +130,7 @@ class IndexContentService:
             return IndexingOutcome(status="stale")
 
         version = self.version
-        chunking_profile_id = uow.profiles.get_or_create_chunking(
-            ChunkingProfileSpec(
-                name="email",
-                version=version,
-                resource_type="email",
-                configuration=_chunk_config(self._params, version),
-                configuration_hash=version,
-            )
-        )
-        embedding_profile_id = uow.profiles.get_or_create_embedding(
-            EmbeddingProfileSpec(
-                name=self._embedding_profile_name,
-                space=self._space,
-                tokenizer_revision=self._counter.version,
-            )
-        )
+        chunking_profile_id, embedding_profile_id = self.ensure_profiles(uow)
 
         chunk_kind = "attachment" if attachment_id is not None else "email_body"
         run = uow.runs.get_or_create(
@@ -178,11 +195,12 @@ class IndexContentService:
             source_generation=source_generation,
             content_id=content_id,
         )
-        uow.profiles.ensure_active(
-            resource_type="email",
-            chunking_profile_id=chunking_profile_id,
-            embedding_profile_id=embedding_profile_id,
-        )
+        if activate:
+            uow.profiles.set_active(
+                resource_type="email",
+                chunking_profile_id=chunking_profile_id,
+                embedding_profile_id=embedding_profile_id,
+            )
 
         payload = IndexingCompleted(
             source_generation=source_generation,

@@ -37,3 +37,12 @@ worker:
 
 worker-ml:
     uv run --group ml python -m rosalind_indexing.adapters.inbound.worker
+
+reindex *ARGS:
+    uv run python -m rosalind_indexing.admin reindex {{ARGS}}
+
+activate *ARGS:
+    uv run python -m rosalind_indexing.admin activate {{ARGS}}
+
+reconcile *ARGS:
+    uv run python -m rosalind_indexing.admin reconcile {{ARGS}}

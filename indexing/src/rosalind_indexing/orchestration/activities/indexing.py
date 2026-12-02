@@ -32,11 +32,18 @@ from rosalind_indexing.config import settings
 from rosalind_indexing.domain.chunks import ChunkingParams
 from rosalind_indexing.domain.embedding import EmbeddingSpace
 from rosalind_indexing.orchestration.contracts import (
+    ActivateProfilesInput,
+    ActivateProfilesOutcome,
     DeleteIndexedResourceInput,
     DeleteIndexedResourceOutcome,
     DispatchOutboxInput,
     IndexContentInput,
     IndexContentOutcome,
+    ListReindexCandidatesInput,
+    ReconcileInput,
+    ReconcileOutcome,
+    ReindexCandidate,
+    ReindexCandidateBatch,
 )
 from rosalind_indexing.persistence import (
     IndexingUnitOfWork,
@@ -116,8 +123,7 @@ def _service() -> IndexContentService:
     )
 
 
-@activity.defn
-def index_content(request: IndexContentInput) -> IndexContentOutcome:
+def _run_index(request: IndexContentInput, *, activate: bool) -> IndexContentOutcome:
     environment = _resolve(request.environment_id)
     factory = create_session_factory(environment.database_url)
     with IndexingUnitOfWork(factory) as unit:
@@ -131,6 +137,7 @@ def index_content(request: IndexContentInput) -> IndexContentOutcome:
                 content_hash=request.content_hash,
                 content_kind=request.content_kind,
                 attachment_id=request.attachment_id,
+                activate=activate,
             )
         except Exception:
             unit.rollback()
@@ -150,6 +157,99 @@ def index_content(request: IndexContentInput) -> IndexContentOutcome:
         chunk_count=outcome.chunk_count,
         chunking_profile_id=outcome.chunking_profile_id,
         embedding_profile_id=outcome.embedding_profile_id,
+    )
+
+
+@activity.defn
+def index_content(request: IndexContentInput) -> IndexContentOutcome:
+    return _run_index(request, activate=True)
+
+
+@activity.defn
+def reindex_content(request: IndexContentInput) -> IndexContentOutcome:
+    return _run_index(request, activate=False)
+
+
+@activity.defn
+def list_reindex_candidates(
+    request: ListReindexCandidatesInput,
+) -> ReindexCandidateBatch:
+    environment = _resolve(request.environment_id)
+    factory = create_session_factory(environment.database_url)
+    with IndexingUnitOfWork(factory) as unit:
+        try:
+            _service().ensure_profiles(unit)
+            unit.commit()
+            contents = unit.content.list_active_contents(
+                after=request.after, limit=request.limit
+            )
+        except Exception:
+            unit.rollback()
+            raise
+    items = tuple(
+        ReindexCandidate(
+            resource_id=content.resource_id,
+            content_id=content.id,
+            source_generation=content.source_generation,
+            content_hash=content.extracted_content_hash,
+            content_kind=content.content_kind,
+            attachment_id=content.attachment_id,
+        )
+        for content in contents
+    )
+    next_cursor = items[-1].content_id if len(items) == request.limit else None
+    return ReindexCandidateBatch(items=items, next_cursor=next_cursor)
+
+
+@activity.defn
+def activate_profiles(request: ActivateProfilesInput) -> ActivateProfilesOutcome:
+    environment = _resolve(request.environment_id)
+    factory = create_session_factory(environment.database_url)
+    with IndexingUnitOfWork(factory) as unit:
+        try:
+            chunking_id, embedding_id = _service().activate(unit)
+        except Exception:
+            unit.rollback()
+            raise
+    logger.info(
+        "profiles_activated",
+        extra={
+            "chunking_profile_id": str(chunking_id),
+            "embedding_profile_id": str(embedding_id),
+        },
+    )
+    return ActivateProfilesOutcome(
+        chunking_profile_id=chunking_id, embedding_profile_id=embedding_id
+    )
+
+
+@activity.defn
+def reconcile_environment(request: ReconcileInput) -> ReconcileOutcome:
+    environment = _resolve(request.environment_id)
+    factory = create_session_factory(environment.database_url)
+    with IndexingUnitOfWork(factory) as unit:
+        try:
+            chunking_id, embedding_id = _service().ensure_profiles(unit)
+            summary = unit.reconcile.summary(
+                chunking_profile_id=chunking_id,
+                embedding_profile_id=embedding_id,
+            )
+            unit.commit()
+        except Exception:
+            unit.rollback()
+            raise
+    logger.info(
+        "index_reconciled",
+        extra={
+            "missing_runs": summary.missing_runs,
+            "empty_runs": summary.empty_runs,
+            "residual_chunks": summary.residual_chunks,
+        },
+    )
+    return ReconcileOutcome(
+        missing_runs=summary.missing_runs,
+        empty_runs=summary.empty_runs,
+        residual_chunks=summary.residual_chunks,
     )
 
 
