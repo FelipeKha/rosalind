@@ -11,22 +11,37 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Self
+from datetime import datetime
+from typing import Self, cast
 
 from rosalind_contracts.events import ContractError
 
 __all__ = [
     "CAPTURED_STATUS",
+    "CONTENT_SCHEMA",
     "ENVIRONMENT_COLUMNS",
+    "INDEXING_ATTACHMENT_COLUMNS",
+    "INDEXING_EXTRACTED_CONTENT_COLUMNS",
+    "INDEXING_SOURCE_EMAIL_COLUMNS",
     "PROCESSABLE_SOURCE_STATUSES",
     "SOURCE_EMAILS_READ_COLUMNS",
     "SOURCE_EMAILS_TABLE",
     "SOURCE_SCHEMA",
+    "AttachmentRef",
     "EnvironmentRef",
+    "IndexableContentRef",
+    "IndexingSourceEmailRef",
     "SourceEmailRef",
+    "SourceParticipant",
+    "missing_attachment_columns",
     "missing_environment_columns",
+    "missing_extracted_content_columns",
+    "missing_indexing_source_email_columns",
     "missing_source_email_columns",
+    "verify_attachment_columns",
     "verify_environment_columns",
+    "verify_extracted_content_columns",
+    "verify_indexing_source_email_columns",
     "verify_source_email_columns",
 ]
 
@@ -55,6 +70,48 @@ SOURCE_EMAILS_READ_COLUMNS: tuple[str, ...] = (
     "raw_capture_status",
     "source_fingerprint",
     "subject",
+)
+
+#: The subset of ``source.emails`` the Indexing Service may read. This is a
+#: superset of Content Processing's view: indexing needs the prefix metadata
+#: (subject, timestamps, participants) that the extraction event does not carry.
+INDEXING_SOURCE_EMAIL_COLUMNS: tuple[str, ...] = (
+    "id",
+    "source_account_id",
+    "source_email_id",
+    "source_generation",
+    "source_status",
+    "subject",
+    "sent_at",
+    "received_at",
+    "has_attachment",
+    "participants",
+    "keywords",
+)
+
+CONTENT_SCHEMA = "content"
+
+#: The subset of ``content.extracted_contents`` the Indexing Service may read.
+INDEXING_EXTRACTED_CONTENT_COLUMNS: tuple[str, ...] = (
+    "id",
+    "resource_id",
+    "source_generation",
+    "content_kind",
+    "attachment_id",
+    "extracted_content_hash",
+    "normalised_text",
+    "is_active",
+)
+
+#: The subset of ``content.attachments`` the Indexing Service may read.
+INDEXING_ATTACHMENT_COLUMNS: tuple[str, ...] = (
+    "id",
+    "resource_id",
+    "source_generation",
+    "filename",
+    "detected_mime",
+    "page_count",
+    "truncated",
 )
 
 #: The subset of the control-plane environment registry services may read.
@@ -111,6 +168,132 @@ class SourceEmailRef:
 
 
 @dataclass(frozen=True, slots=True)
+class SourceParticipant:
+    """One address entry from ``source.emails.participants``."""
+
+    role: str
+    name: str | None
+    address: str
+    seq: int
+
+    @classmethod
+    def from_row(cls, row: Mapping[str, object]) -> Self:
+        return cls(
+            role=_str(row, "role"),
+            name=_optional_str(row, "name"),
+            address=_str(row, "address"),
+            seq=_int(row, "seq"),
+        )
+
+    @property
+    def display(self) -> str:
+        return f"{self.name} <{self.address}>" if self.name else self.address
+
+
+@dataclass(frozen=True, slots=True)
+class IndexingSourceEmailRef:
+    """A read-only view of one ``source.emails`` row for chunk metadata."""
+
+    id: uuid.UUID
+    source_account_id: uuid.UUID
+    source_email_id: str
+    source_generation: int
+    source_status: str
+    subject: str | None
+    sent_at: datetime | None
+    received_at: datetime | None
+    has_attachment: bool
+    participants: tuple[SourceParticipant, ...]
+    keywords: Mapping[str, object]
+
+    @classmethod
+    def from_row(cls, row: Mapping[str, object]) -> Self:
+        return cls(
+            id=_uuid(row, "id"),
+            source_account_id=_uuid(row, "source_account_id"),
+            source_email_id=_str(row, "source_email_id"),
+            source_generation=_int(row, "source_generation"),
+            source_status=_str(row, "source_status"),
+            subject=_optional_str(row, "subject"),
+            sent_at=_optional_datetime(row, "sent_at"),
+            received_at=_optional_datetime(row, "received_at"),
+            has_attachment=_bool(row, "has_attachment"),
+            participants=_participants(row, "participants"),
+            keywords=_mapping(row, "keywords"),
+        )
+
+    @property
+    def is_indexable(self) -> bool:
+        return self.source_status in PROCESSABLE_SOURCE_STATUSES
+
+    def senders(self) -> tuple[SourceParticipant, ...]:
+        return tuple(
+            participant
+            for participant in self.participants
+            if participant.role in ("sender", "from")
+        )
+
+    def recipients(self) -> tuple[SourceParticipant, ...]:
+        return tuple(
+            participant
+            for participant in self.participants
+            if participant.role in ("to", "cc", "bcc")
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class IndexableContentRef:
+    """A read-only view of one ``content.extracted_contents`` row."""
+
+    id: uuid.UUID
+    resource_id: uuid.UUID
+    source_generation: int
+    content_kind: str
+    attachment_id: uuid.UUID | None
+    extracted_content_hash: str
+    normalised_text: str | None
+    is_active: bool
+
+    @classmethod
+    def from_row(cls, row: Mapping[str, object]) -> Self:
+        return cls(
+            id=_uuid(row, "id"),
+            resource_id=_uuid(row, "resource_id"),
+            source_generation=_int(row, "source_generation"),
+            content_kind=_str(row, "content_kind"),
+            attachment_id=_optional_uuid(row, "attachment_id"),
+            extracted_content_hash=_str(row, "extracted_content_hash"),
+            normalised_text=_optional_str(row, "normalised_text"),
+            is_active=_bool(row, "is_active"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class AttachmentRef:
+    """A read-only view of one ``content.attachments`` row for prefix metadata."""
+
+    id: uuid.UUID
+    resource_id: uuid.UUID
+    source_generation: int
+    filename: str | None
+    detected_mime: str | None
+    page_count: int | None
+    truncated: bool
+
+    @classmethod
+    def from_row(cls, row: Mapping[str, object]) -> Self:
+        return cls(
+            id=_uuid(row, "id"),
+            resource_id=_uuid(row, "resource_id"),
+            source_generation=_int(row, "source_generation"),
+            filename=_optional_str(row, "filename"),
+            detected_mime=_optional_str(row, "detected_mime"),
+            page_count=_optional_int(row, "page_count"),
+            truncated=_bool(row, "truncated"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class EnvironmentRef:
     """A read-only view of one control-plane environment registry entry."""
 
@@ -145,6 +328,52 @@ def missing_source_email_columns(columns: Iterable[str]) -> tuple[str, ...]:
 def missing_environment_columns(columns: Iterable[str]) -> tuple[str, ...]:
     present = set(columns)
     return tuple(name for name in ENVIRONMENT_COLUMNS if name not in present)
+
+
+def missing_indexing_source_email_columns(
+    columns: Iterable[str],
+) -> tuple[str, ...]:
+    present = set(columns)
+    return tuple(name for name in INDEXING_SOURCE_EMAIL_COLUMNS if name not in present)
+
+
+def missing_extracted_content_columns(columns: Iterable[str]) -> tuple[str, ...]:
+    present = set(columns)
+    return tuple(
+        name for name in INDEXING_EXTRACTED_CONTENT_COLUMNS if name not in present
+    )
+
+
+def missing_attachment_columns(columns: Iterable[str]) -> tuple[str, ...]:
+    present = set(columns)
+    return tuple(name for name in INDEXING_ATTACHMENT_COLUMNS if name not in present)
+
+
+def verify_indexing_source_email_columns(columns: Iterable[str]) -> None:
+    missing = missing_indexing_source_email_columns(columns)
+    if missing:
+        raise ContractError(
+            f"{SOURCE_SCHEMA}.{SOURCE_EMAILS_TABLE} is missing indexing columns: "
+            + ", ".join(missing)
+        )
+
+
+def verify_extracted_content_columns(columns: Iterable[str]) -> None:
+    missing = missing_extracted_content_columns(columns)
+    if missing:
+        raise ContractError(
+            f"{CONTENT_SCHEMA}.extracted_contents is missing indexing columns: "
+            + ", ".join(missing)
+        )
+
+
+def verify_attachment_columns(columns: Iterable[str]) -> None:
+    missing = missing_attachment_columns(columns)
+    if missing:
+        raise ContractError(
+            f"{CONTENT_SCHEMA}.attachments is missing indexing columns: "
+            + ", ".join(missing)
+        )
 
 
 def verify_source_email_columns(columns: Iterable[str]) -> None:
@@ -184,6 +413,54 @@ def _int(row: Mapping[str, object], key: str) -> int:
     value = row.get(key)
     if isinstance(value, bool) or not isinstance(value, int):
         raise ContractError(f"{key!r} must be an integer")
+    return value
+
+
+def _optional_int(row: Mapping[str, object], key: str) -> int | None:
+    value = row.get(key)
+    if value is None:
+        return None
+    return _int(row, key)
+
+
+def _bool(row: Mapping[str, object], key: str) -> bool:
+    value = row.get(key)
+    if not isinstance(value, bool):
+        raise ContractError(f"{key!r} must be a boolean")
+    return value
+
+
+def _optional_datetime(row: Mapping[str, object], key: str) -> datetime | None:
+    value = row.get(key)
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value
+    raise ContractError(f"{key!r} must be a datetime or null")
+
+
+def _participants(row: Mapping[str, object], key: str) -> tuple[SourceParticipant, ...]:
+    value = row.get(key)
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise ContractError(f"{key!r} must be a list")
+    participants: list[SourceParticipant] = []
+    for item in value:
+        if not isinstance(item, Mapping):
+            raise ContractError(f"{key!r} entries must be objects")
+        participants.append(
+            SourceParticipant.from_row(cast(Mapping[str, object], item))
+        )
+    return tuple(participants)
+
+
+def _mapping(row: Mapping[str, object], key: str) -> Mapping[str, object]:
+    value = row.get(key)
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ContractError(f"{key!r} must be an object")
     return value
 
 

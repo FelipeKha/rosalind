@@ -172,6 +172,9 @@ async def dispatch_content_outbox(request: DispatchOutboxInput) -> int:
         task_queue=settings.indexing_task_queue,
         workflow_types={
             EventType.CONTENT_READY.value: settings.content_ready_workflow_type,
+            EventType.CONTENT_RESOURCE_DELETED.value: (
+                settings.delete_indexed_resource_workflow_type
+            ),
         },
     )
     with ContentUnitOfWork(factory) as unit:

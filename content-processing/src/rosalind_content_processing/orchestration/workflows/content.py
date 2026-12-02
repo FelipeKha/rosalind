@@ -98,3 +98,9 @@ class DeleteEmailContentWorkflow:
             start_to_close_timeout=timedelta(minutes=10),
             retry_policy=_RETRY,
         )
+        await workflow.execute_activity(
+            dispatch_content_outbox,
+            DispatchOutboxInput(environment_id=decoded.envelope.environment_id),
+            start_to_close_timeout=timedelta(minutes=5),
+            retry_policy=_RETRY,
+        )

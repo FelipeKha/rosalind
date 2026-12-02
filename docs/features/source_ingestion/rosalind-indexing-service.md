@@ -1,10 +1,50 @@
 # Rosalind — Indexing Service Implementation Specification
 
-**Document type:** Implementation specification  
-**Status:** Proposed implementation plan  
-**Scope:** Email and email-attachment indexing, with reusable contracts for future resource types  
-**Predecessors:** Source Integration Service; Content Processing Service  
-**Next milestone:** Retrieval API and retrieval evaluation
+- **Document type:** Implementation specification
+- **Status:** In progress — v1 vertical slice implemented in `indexing/`
+- **Scope:** Email and email-attachment indexing, with reusable contracts for future resource types
+- **Predecessors:** Source Integration Service; Content Processing Service
+- **Next milestone:** Retrieval API and retrieval evaluation
+
+---
+
+## Implementation notes (as built)
+
+The v1 service lives in `indexing/` (package `rosalind_indexing`) and follows the
+same service conventions as `content-processing/`.
+
+- **Trigger contract:** consumes the existing `content.ready` event. Its real
+  payload fields are `source_generation`, `content_kind`, `attachment_id`,
+  `extracted_content_id`, `extracted_content_hash`, `profile_version`; envelope
+  routing fields are `environment_id`, `source_account_id`, `resource_id`.
+  The conceptual `content_id`/`content_generation` names in §4 map to these.
+- **Workflow:** `IndexContentWorkflow` on the `indexing` Temporal task queue
+  (matching `ROSALIND_CP_INDEXING_TASK_QUEUE`). Deletion is
+  `DeleteIndexedResourceWorkflow`, triggered by `content.resource.deleted`.
+- **Persistence:** normalized `indexing` schema — `chunking_profiles`,
+  `embedding_profiles`, `chunks`, `embeddings`, `resource_index_state`,
+  `indexing_runs`, `active_profiles`, `outbox_events`. No cross-schema foreign
+  keys; no writes outside `indexing`.
+- **Chunk metadata:** read from `source.emails` and `content.extracted_contents`
+  / `content.attachments` through narrow column contracts in
+  `rosalind_contracts.schema`. The pure chunker/prefix/tokenizer are adapted
+  from the backend prototype.
+- **Embeddings:** BGE-M3 dense, unit-normalized, stored as `halfvec(1024)`;
+  provider behind `Embedder` (in-process FlagEmbedding by default, TEI
+  optional). Profile identity is immutable; dimensions validated before write.
+- **Lexical representation:** ParadeDB BM25 index on `indexing.chunks`
+  (`indexing_chunks_bm25`), not `tsvector`. The compose Postgres is ParadeDB.
+- **Idempotency/fencing:** deterministic chunk ids, unique
+  `(content_id, chunking_profile_id, seq)`, unique run key, and
+  source/content generation checks before every commit. Duplicate events return
+  `already_indexed`; stale generations are ignored.
+
+Operationally, the migrator catalog must bundle `indexing/migrations` as the
+`indexing` component (depending on `content`), and environment provisioning
+must enable the `vector` and `pg_search` extensions before migrations run.
+
+Remaining milestones from §17 (reindexing/blue-green backfill, reconciliation,
+retrieval evaluation, production hardening) are not yet implemented.
 
 ---
 

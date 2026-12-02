@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     temporal_task_queue: str = "content-processing"
     indexing_task_queue: str = "indexing"
     content_ready_workflow_type: str = "IndexContentWorkflow"
+    delete_indexed_resource_workflow_type: str = "DeleteIndexedResourceWorkflow"
 
 
 settings = Settings()
