@@ -191,6 +191,29 @@ contracts-check:
 
 
 # ==============================================================================
+# Shared identity
+# ==============================================================================
+
+identity-install:
+    cd identity && uv sync
+
+identity-format:
+    cd identity && just format
+
+identity-lint:
+    cd identity && just lint
+
+identity-typecheck:
+    cd identity && just typecheck
+
+identity-test:
+    cd identity && just test
+
+identity-check:
+    cd identity && just check
+
+
+# ==============================================================================
 # Content processing service (compute plane)
 # ==============================================================================
 
@@ -455,6 +478,7 @@ check:
     just backend-format
     just backend-check
     just contracts-check
+    just identity-check
     just database-management-check
     just source-integration-check
     just content-processing-check
@@ -474,6 +498,7 @@ check:
 ci:
     just backend-check
     just contracts-check
+    just identity-check
     just database-management-check
     just source-integration-check
     just content-processing-check

@@ -7,6 +7,7 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from rosalind_identity.adapters.outbound.oidc import OIDCJWKSVerifier
 
 from rosalind_rag.adapters.outbound.llm.ollama import OllamaChatLLM
 from rosalind_rag.adapters.outbound.retrieval.http import HttpRetrievalClient
@@ -31,12 +32,10 @@ def get_settings() -> Settings:
 
 @lru_cache(maxsize=1)
 def get_verifier() -> TokenVerifier:
-    from rosalind_rag.adapters.outbound.auth.keycloak import KeycloakJwtVerifier
-
     current = get_settings()
-    return KeycloakJwtVerifier(
-        url=current.keycloak_url,
-        realm=current.keycloak_realm,
+    issuer = f"{current.keycloak_url.rstrip('/')}/realms/{current.keycloak_realm}"
+    return OIDCJWKSVerifier(
+        issuer=issuer,
         audience=current.keycloak_audience,
     )
 

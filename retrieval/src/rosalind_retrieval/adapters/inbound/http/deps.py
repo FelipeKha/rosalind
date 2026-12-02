@@ -10,15 +10,19 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from rosalind_identity import AuthenticationError
+from rosalind_identity.adapters.outbound.control_postgres import (
+    ControlAccountRepository,
+    ControlEnvironmentRepository,
+)
+from rosalind_identity.adapters.outbound.oidc import OIDCJWKSVerifier
+from rosalind_identity.application.authenticator import Authenticator
 
 from rosalind_retrieval.adapters.outbound.control.engine_registry import (
     EngineRegistry,
 )
 from rosalind_retrieval.adapters.outbound.control.environments import (
     ControlEnvironmentResolver,
-)
-from rosalind_retrieval.adapters.outbound.control.identity import (
-    ControlPrincipalResolver,
 )
 from rosalind_retrieval.adapters.outbound.embedding import build_embedder
 from rosalind_retrieval.adapters.outbound.persistence.uow import (
@@ -42,15 +46,36 @@ def get_settings() -> Settings:
 
 @lru_cache(maxsize=1)
 def get_verifier() -> TokenVerifier:
-    from rosalind_retrieval.adapters.outbound.auth.keycloak import (
-        KeycloakJwtVerifier,
+    current = get_settings()
+    issuer = f"{current.keycloak_url.rstrip('/')}/realms/{current.keycloak_realm}"
+    return OIDCJWKSVerifier(
+        issuer=issuer,
+        audience=current.keycloak_audience,
     )
 
+
+@lru_cache(maxsize=1)
+def get_account_repository() -> ControlAccountRepository:
     current = get_settings()
-    return KeycloakJwtVerifier(
-        url=current.keycloak_url,
-        realm=current.keycloak_realm,
-        audience=current.keycloak_audience,
+    return ControlAccountRepository(
+        control_database_url=current.control_database_url,
+        dev_account_id=current.dev_account_id,
+    )
+
+
+@lru_cache(maxsize=1)
+def get_environment_repository() -> ControlEnvironmentRepository:
+    return ControlEnvironmentRepository(
+        control_database_url=get_settings().control_database_url
+    )
+
+
+@lru_cache(maxsize=1)
+def get_authenticator() -> Authenticator:
+    return Authenticator(
+        verifier=get_verifier(),
+        accounts=get_account_repository(),
+        environments=get_environment_repository(),
     )
 
 
@@ -83,10 +108,7 @@ def get_search_service() -> SearchService:
     )
     return SearchService(
         config=config,
-        principal_resolver=ControlPrincipalResolver(
-            control_database_url=current.control_database_url,
-            dev_account_id=current.dev_account_id,
-        ),
+        principal_resolver=get_account_repository(),
         environment_resolver=ControlEnvironmentResolver(
             control_database_url=current.control_database_url,
             database_admin_url=current.database_admin_url,
@@ -99,20 +121,27 @@ def get_search_service() -> SearchService:
 
 def get_verified_token(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
-    verifier: Annotated[TokenVerifier, Depends(get_verifier)],
+    authenticator: Annotated[Authenticator, Depends(get_authenticator)],
 ) -> VerifiedToken:
     if not get_settings().auth_enabled:
         return VerifiedToken(issuer="local", subject="anonymous")
 
     token = credentials.credentials if credentials is not None else None
-    verified = verifier.verify(token) if token is not None else None
-    if verified is None:
+    try:
+        principal = authenticator.authenticate(token)
+    except AuthenticationError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",
             headers={"WWW-Authenticate": "Bearer"},
-        )
-    return verified
+        ) from exc
+
+    return VerifiedToken(
+        issuer=principal.issuer,
+        subject=principal.subject,
+        client_id=principal.client_id,
+        scopes=principal.scopes,
+    )
 
 
 VerifiedTokenDep = Annotated[VerifiedToken, Depends(get_verified_token)]

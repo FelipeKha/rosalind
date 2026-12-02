@@ -10,6 +10,7 @@ dependencies = [
     "pydantic-settings>=2.6.0",
     "pyjwt[crypto]>=2.9.0",
     "rosalind-contracts",
+    "rosalind-identity",
     "uvicorn[standard]>=0.32.0",
 ]
 
@@ -22,6 +23,7 @@ build-backend = "uv_build"
 
 [tool.uv.sources]
 rosalind-contracts = { path = "../contracts", editable = true }
+rosalind-identity = { path = "../identity", editable = true }
 
 [dependency-groups]
 dev = [
