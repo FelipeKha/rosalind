@@ -13,6 +13,7 @@ from rosalind_contracts import (
     ContractError,
     EmailDestroyed,
     EventType,
+    IndexingCompleted,
     MailboxMembershipChanged,
     MetadataChanged,
     RawCaptured,
@@ -117,6 +118,18 @@ def test_roundtrip_all_events() -> None:
     _roundtrip(
         EventType.CONTENT_RESOURCE_DELETED,
         ContentResourceDeleted(source_generation=4, purge_status="completed"),
+    )
+    _roundtrip(
+        EventType.INDEXING_COMPLETED,
+        IndexingCompleted(
+            source_generation=3,
+            content_kind="email_body",
+            attachment_id=None,
+            extracted_content_id=content,
+            chunking_profile_id=uuid.UUID("66666666-6666-6666-6666-666666666666"),
+            embedding_profile_id=uuid.UUID("77777777-7777-7777-7777-777777777777"),
+            chunk_count=4,
+        ),
     )
 
 

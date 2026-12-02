@@ -10,4 +10,4 @@ from __future__ import annotations
 EVENT_SCHEMA_VERSION = 1
 
 # Version of the read-only table/column contracts shared between services.
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2

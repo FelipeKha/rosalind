@@ -7,6 +7,12 @@ migrations under
 `backend/src/rosalind/adapters/outbound/migrations/versions/`. If the two ever
 disagree, the models (and the migration they produce) win; fix this document.
 
+> **New-vision services.** The compute-plane services under
+> `source-integration/`, `content-processing/`, and `indexing/` own separate
+> per-user schemas (`source`, `content`, `indexing`) with their own Alembic
+> histories. This document describes the legacy backend schemas; see
+> `docs/features/source_ingestion/` for the new service contracts.
+
 Data is split into four schemas by role:
 
 | Schema | Role | Delete semantics |

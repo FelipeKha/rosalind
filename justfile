@@ -220,6 +220,53 @@ content-processing-worker:
 
 
 # ==============================================================================
+# Indexing service (compute plane)
+# ==============================================================================
+
+indexing-install:
+    cd indexing && uv sync
+
+indexing-install-ml:
+    cd indexing && uv sync --group ml
+
+indexing-format:
+    cd indexing && just format
+
+indexing-lint:
+    cd indexing && just lint
+
+indexing-typecheck:
+    cd indexing && just typecheck
+
+indexing-test:
+    cd indexing && just test
+
+indexing-check:
+    cd indexing && just check
+
+indexing-migrate:
+    cd indexing && just migrate
+
+indexing-worker:
+    cd indexing && just worker
+
+indexing-worker-ml:
+    cd indexing && just worker-ml
+
+# Backfill the configured profiles for an environment
+indexing-reindex *ARGS:
+    cd indexing && just reindex {{ARGS}}
+
+# Explicitly activate the configured profiles for retrieval
+indexing-activate *ARGS:
+    cd indexing && just activate {{ARGS}}
+
+# Report index inconsistencies for an environment
+indexing-reconcile *ARGS:
+    cd indexing && just reconcile {{ARGS}}
+
+
+# ==============================================================================
 # Database management service (migrations)
 # ==============================================================================
 
@@ -348,6 +395,7 @@ check:
     just database-management-check
     just source-integration-check
     just content-processing-check
+    just indexing-check
     just cli-format
     just cli-check
     just mail-check
@@ -364,6 +412,7 @@ ci:
     just database-management-check
     just source-integration-check
     just content-processing-check
+    just indexing-check
     just cli-check
     just mail-check
     just roundcube-check

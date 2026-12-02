@@ -29,6 +29,7 @@ __all__ = [
     "EventEnvelope",
     "EventPayload",
     "EventType",
+    "IndexingCompleted",
     "MailboxMembershipChanged",
     "MetadataChanged",
     "RawCaptured",
@@ -58,6 +59,7 @@ class EventType(StrEnum):
     CONTENT_READY = "content.ready"
     CONTENT_PROCESSING_FAILED = "content.processing_failed"
     CONTENT_RESOURCE_DELETED = "content.resource.deleted"
+    INDEXING_COMPLETED = "indexing.completed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,6 +286,42 @@ class ContentResourceDeleted:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class IndexingCompleted:
+    """One extracted representation has durable chunks and embeddings."""
+
+    source_generation: int
+    content_kind: str
+    attachment_id: uuid.UUID | None
+    extracted_content_id: uuid.UUID
+    chunking_profile_id: uuid.UUID
+    embedding_profile_id: uuid.UUID
+    chunk_count: int
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "source_generation": self.source_generation,
+            "content_kind": self.content_kind,
+            "attachment_id": _encode_optional_uuid(self.attachment_id),
+            "extracted_content_id": str(self.extracted_content_id),
+            "chunking_profile_id": str(self.chunking_profile_id),
+            "embedding_profile_id": str(self.embedding_profile_id),
+            "chunk_count": self.chunk_count,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, object]) -> Self:
+        return cls(
+            source_generation=_require_int(data, "source_generation"),
+            content_kind=_require_str(data, "content_kind"),
+            attachment_id=_optional_uuid(data, "attachment_id"),
+            extracted_content_id=_require_uuid(data, "extracted_content_id"),
+            chunking_profile_id=_require_uuid(data, "chunking_profile_id"),
+            embedding_profile_id=_require_uuid(data, "embedding_profile_id"),
+            chunk_count=_require_int(data, "chunk_count"),
+        )
+
+
 EventPayload = (
     RawCaptured
     | MetadataChanged
@@ -293,6 +331,7 @@ EventPayload = (
     | ContentReady
     | ContentProcessingFailed
     | ContentResourceDeleted
+    | IndexingCompleted
 )
 
 PayloadDecoder = Callable[[Mapping[str, object]], EventPayload]
@@ -316,6 +355,7 @@ EVENT_PAYLOAD_DECODERS: dict[EventType, dict[int, PayloadDecoder]] = {
     EventType.CONTENT_RESOURCE_DELETED: {
         EVENT_SCHEMA_VERSION: ContentResourceDeleted.from_dict
     },
+    EventType.INDEXING_COMPLETED: {EVENT_SCHEMA_VERSION: IndexingCompleted.from_dict},
 }
 
 SUPPORTED_EVENT_VERSIONS: dict[EventType, frozenset[int]] = {
