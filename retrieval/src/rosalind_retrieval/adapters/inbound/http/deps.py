@@ -146,8 +146,9 @@ def authenticate_request(
         return
 
     token = credentials.credentials if credentials is not None else None
+    required_scope = "retrieval:search" if get_settings().enforce_scopes else None
     try:
-        principal = authenticator.authenticate(token)
+        principal = authenticator.authenticate(token, required_scope=required_scope)
     except AuthenticationError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

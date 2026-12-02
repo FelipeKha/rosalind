@@ -20,6 +20,7 @@ class Settings(BaseSettings):
 
     # Authentication is delegated to Keycloak. Disabling it is local-dev only.
     auth_enabled: bool = True
+    enforce_scopes: bool = False
     dev_account_id: uuid.UUID | None = None
     keycloak_url: str = "http://localhost:8080"
     keycloak_realm: str = "rosalind"

@@ -38,6 +38,27 @@ Verify routing for both profiles:
 just smoke
 ```
 
+## OAuth2 (proof of concept, disabled by default)
+
+Keycloak can act as Roundcube's OAuth2 provider, but Roundcube's documented
+OAuth2 setup requires **fixed** IMAP/SMTP hosts. That conflicts with the
+`virtuser_query` dynamic host routing used to serve several Stalwart profiles
+from one login page.
+
+Before enabling OAuth2, prove end-to-end:
+
+1. Keycloak login and `/index.php/login/oauth` callback succeed.
+2. Roundcube exchanges the code (`client_secret_post`) and refreshes tokens.
+3. The identity claim resolves to the correct mailbox/profile.
+4. `virtuser_query` or a replacement selects the right Stalwart instance.
+5. IMAP and SMTP XOAUTH2 authenticate to that instance.
+6. Logout, expiry and account suspension behave correctly.
+
+The scaffold at `config/99-oauth.php.example` shows the required settings.
+Copy it to `99-oauth.php` only after selecting a routing approach (a stable
+mail gateway or per-profile Roundcube). Keep the current password login until
+the full flow passes.
+
 ## Notes
 
 - This is a local-development setup. Roundcube is reachable on loopback only.

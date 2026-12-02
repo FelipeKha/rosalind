@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
 from fastapi.testclient import TestClient
 
 from rosalind_rag.adapters.inbound.http import deps
@@ -32,6 +33,25 @@ def test_health_is_public() -> None:
 
 def test_answer_without_a_token_is_unauthorized() -> None:
     response = client.post("/v1/answer", json={"query": "invoice?"})
+    assert response.status_code == 401
+
+
+def test_answer_requires_scope_when_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeVerifier:
+        def verify(self, token: str) -> deps.VerifiedToken:
+            return deps.VerifiedToken(issuer="iss", subject="sub")
+
+    app.dependency_overrides[deps.get_verifier] = FakeVerifier
+    monkeypatch.setattr(deps.settings, "enforce_scopes", True)
+    try:
+        response = client.post(
+            "/v1/answer",
+            json={"query": "invoice?"},
+            headers={"Authorization": "Bearer token"},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
     assert response.status_code == 401
 
 

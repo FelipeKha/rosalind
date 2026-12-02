@@ -52,6 +52,30 @@ connection. Moving a profile's data later means pointing that file at another
 PostgreSQL database and migrating the database/bucket; the other profile is
 unaffected.
 
+## Optional Keycloak OIDC (proof of concept)
+
+`scripts/stalwart-oidc.py` creates a Stalwart `Directory` of type `Oidc` and
+sets it as the default authentication directory through Stalwart's JMAP
+management API. It is opt-in and does not change mailbox provisioning.
+
+The issuer URL must be reachable **from the Stalwart containers**, and the
+token audience must match the realm's `stalwart-mail` client. Use `--dry-run`
+to inspect the exact payloads first:
+
+```sh
+python3 scripts/stalwart-oidc.py \
+  --url http://127.0.0.1:8182 \
+  --user admin --password "$STALWART_RECOVERY_PASSWORD" \
+  --issuer-url http://keycloak:8080/realms/rosalind \
+  --username-domain alice.rosalind.test \
+  --audience stalwart-mail \
+  --dry-run
+```
+
+Validate JMAP, IMAP and SMTP with a real access token before making the
+directory the default for a profile. Keep password login available until that
+test passes.
+
 ## Local mail flow
 
 - Self-send (Alice -> Alice, Bob -> Bob) uses Stalwart's local route.

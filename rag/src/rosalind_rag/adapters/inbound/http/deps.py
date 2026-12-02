@@ -96,6 +96,13 @@ def authenticate_request(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    if get_settings().enforce_scopes and "rag:query" not in verified.scopes:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     request.state.verified_token = verified
     request.state.raw_token = token
 

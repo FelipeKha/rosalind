@@ -124,6 +124,8 @@ services:
         condition: service_healthy
       mail-s3-init:
         condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${MAIL_ALICE_RECOVERY_HTTP_PORT:-8182}:8080"
     volumes:
       - ./config/alice/config.json:/etc/stalwart/config.json:ro
       - alice_data:/var/lib/stalwart
@@ -172,6 +174,8 @@ services:
         condition: service_healthy
       mail-s3-init:
         condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${MAIL_BOB_RECOVERY_HTTP_PORT:-8183}:8080"
     volumes:
       - ./config/bob/config.json:/etc/stalwart/config.json:ro
       - bob_data:/var/lib/stalwart
