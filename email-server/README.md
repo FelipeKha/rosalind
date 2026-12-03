@@ -19,9 +19,11 @@ Default local passwords are in `.env.example`. They are development-only.
 ## Quick start
 
 ```sh
-cp .env.example .env   # optional; compose has the same defaults
-just up                # provisions on first run, then starts both servers
-just smoke             # sends self and cross-profile messages
+(cd .. && docker compose up -d)     # Keycloak and Rosalind infrastructure
+(cd .. && just keycloak-bootstrap)  # beta users + Roundcube OAuth secret
+cp .env.example .env                # optional; compose has the same defaults
+just up                             # provision, enable OIDC, start servers
+just oauth-smoke                    # Keycloak token -> IMAP/SMTP XOAUTH2
 ```
 
 Start the Roundcube web client from the sibling sub-project:
@@ -30,19 +32,21 @@ Start the Roundcube web client from the sibling sub-project:
 cd ../roundcube && just up
 ```
 
-Open <http://localhost:8081> and sign in as either profile using its full
-email address.
+Open <http://localhost:8081> for Alice or <http://localhost:8082> for Bob.
 
 ## How provisioning works
 
 Stalwart v1 stores configuration in its data store, not only in
 `config.json`. The first run therefore:
 
-1. Starts PostgreSQL and SeaweedFS, and creates one bucket per profile.
+1. Generates the dev TLS certificate and starts PostgreSQL/SeaweedFS.
 2. Starts each Stalwart instance in recovery mode.
 3. Applies `provisioning/<profile>.ndjson` with `stalwart-cli`: domain,
-   blob/search stores, listeners, admin user and profile user.
-4. Stops recovery mode and starts the normal servers.
+   blob/search stores, STARTTLS listeners, admin user and profile user.
+4. Registers the TLS certificate and (before OIDC) the read-only connector
+   app password.
+5. Stops recovery mode, starts the normal servers, and enables the Keycloak
+   OIDC directory.
 
 Plans are rendered from `provisioning/*.ndjson.tmpl` using `.env` values.
 Re-running `just init` is idempotent.
@@ -51,6 +55,34 @@ Re-running `just init` is idempotent.
 connection. Moving a profile's data later means pointing that file at another
 PostgreSQL database and migrating the database/bucket; the other profile is
 unaffected.
+
+## Keycloak OIDC and TLS
+
+Human mail authentication uses Keycloak. `scripts/enable-oidc.sh` creates a
+Stalwart `Directory` of type `Oidc` for both profiles through JMAP and sets it
+as the default authentication directory. Stalwart validates the access token's
+issuer and `stalwart-mail` audience against the realm.
+
+Stalwart accepts XOAUTH2/OAUTHBEARER **only over TLS**, so the provisioning
+steps generate a self-signed dev certificate (`scripts/generate-dev-certs.sh`)
+and register it with Stalwart. IMAP and submission listeners use STARTTLS.
+Roundcube connects with `tls://mail-alice` / `tls://mail-bob`.
+
+The source-integration connector does not use OAuth: Stalwart app passwords
+continue to work with an external directory. Provisioning creates that
+read-only credential before enabling OIDC; if you re-provision an existing
+OIDC-enabled stack, create the credential first or reset the mail volumes.
+
+Useful commands:
+
+```sh
+just certs          # generate the dev TLS certificate
+just enable-oidc    # set the Keycloak OIDC directory for both profiles
+just oauth-smoke    # obtain a token and test IMAP/SMTP XOAUTH2
+```
+
+The issuer URL must be reachable from the host and the Stalwart containers:
+`http://host.docker.internal:8080/realms/rosalind` in this beta setup.
 
 ## Local mail flow
 

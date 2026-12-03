@@ -26,6 +26,10 @@ from rosalind_database_management.adapters.outbound.environment_catalog import (
 from rosalind_database_management.application.manifest_loader import (
     load_manifest_file,
 )
+from rosalind_database_management.application.services.account_lifecycle import (
+    AccountLifecycleError,
+    AccountLifecycleService,
+)
 from rosalind_database_management.application.services.manifest_validation import (
     validate_manifest,
 )
@@ -75,6 +79,16 @@ def _build_parser() -> argparse.ArgumentParser:
     bind.add_argument("--issuer", required=True)
     bind.add_argument("--subject", required=True)
 
+    suspend = sub.add_parser(
+        "suspend-account", help="suspend a Rosalind account by internal id"
+    )
+    suspend.add_argument("--account", required=True, type=uuid.UUID)
+
+    activate = sub.add_parser(
+        "activate-account", help="reactivate a suspended Rosalind account"
+    )
+    activate.add_argument("--account", required=True, type=uuid.UUID)
+
     return parser
 
 
@@ -122,6 +136,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "bind-principal":
         return _bind_principal(args)
 
+    if args.command == "suspend-account":
+        return _set_account_status(args.account, "suspended")
+
+    if args.command == "activate-account":
+        return _set_account_status(args.account, "active")
+
     if args.command is None:
         parser.print_help()
         return 0
@@ -147,6 +167,19 @@ def _bind_principal(args: argparse.Namespace) -> int:
         print(f"invalid binding: {exc}", file=sys.stderr)
         return 1
     print(f"bound {args.issuer}/{args.subject} to account {account_id}")
+    return 0
+
+
+def _set_account_status(account_id: uuid.UUID, status: str) -> int:
+    service = AccountLifecycleService(
+        ControlPrincipalRegistry(settings.control_database_url)
+    )
+    try:
+        new_status = service.set_status(account_id, status)
+    except AccountLifecycleError as exc:
+        print(f"invalid account transition: {exc}", file=sys.stderr)
+        return 1
+    print(f"account {account_id} is now {new_status}")
     return 0
 
 

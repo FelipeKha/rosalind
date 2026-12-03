@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from rosalind_contracts import RetrievalRequest, RetrievalResponse
+from rosalind_identity import VerifiedToken
 
 __all__ = [
     "LLM",
@@ -19,13 +20,6 @@ __all__ = [
     "TokenVerifier",
     "VerifiedToken",
 ]
-
-
-@dataclass(frozen=True, slots=True)
-class VerifiedToken:
-    issuer: str
-    subject: str
-    client_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

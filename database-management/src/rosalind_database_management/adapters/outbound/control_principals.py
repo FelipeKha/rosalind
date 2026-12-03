@@ -57,6 +57,14 @@ class ControlPrincipalRegistry:
             environment.user_id = account_id
             session.commit()
 
+    def set_account_status(self, account_id: uuid.UUID, status: str) -> None:
+        with Session(self._engine) as session:
+            account = session.get(Account, account_id)
+            if account is None:
+                raise LookupError(f"account {account_id} not found")
+            account.status = status
+            session.commit()
+
     def _lookup(self, issuer: str, subject: str) -> uuid.UUID | None:
         with Session(self._engine) as session:
             return session.scalars(

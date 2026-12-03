@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from rosalind_rag.adapters.inbound.http.deps import authenticate_request
 from rosalind_rag.adapters.inbound.http.routes import answer, health
 from rosalind_rag.application.answer import InvalidAnswerRequest
 from rosalind_rag.application.ports import (
@@ -32,7 +33,9 @@ def create_app() -> FastAPI:
         lifespan=_lifespan,
     )
     application.include_router(health.router)
-    application.include_router(answer.router)
+    application.include_router(
+        answer.router, dependencies=[Depends(authenticate_request)]
+    )
 
     @application.exception_handler(InvalidAnswerRequest)
     async def _invalid(_: Request, exc: InvalidAnswerRequest) -> JSONResponse:

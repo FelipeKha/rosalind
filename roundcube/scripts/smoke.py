@@ -17,6 +17,8 @@ ENV_FILE = ROOT / ".env"
 
 DEFAULTS = {
     "ROUNDCUBE_URL": "http://127.0.0.1:8081",
+    "ROUNDCUBE_BOB_URL": "http://127.0.0.1:8082",
+    "ROUNDCUBE_OAUTH_ENABLED": "true",
     "ALICE_EMAIL": "alice@alice.rosalind.test",
     "ALICE_PASSWORD": "alice-dev-password",
     "BOB_EMAIL": "bob@bob.rosalind.test",
@@ -121,9 +123,25 @@ def send_via_roundcube(
         )
 
 
+def oauth_redirect(url: str) -> None:
+    response = urllib.request.urlopen(url, timeout=15)
+    final = response.geturl()
+    if "/realms/rosalind/protocol/openid-connect/auth" not in final:
+        raise RuntimeError(f"Roundcube did not redirect to Keycloak: {final}")
+    if "client_id=roundcube-webmail" not in final:
+        raise RuntimeError(f"Roundcube used the wrong OAuth client: {final}")
+
+
 def main() -> int:
     env = load_env()
     base_url = env["ROUNDCUBE_URL"].rstrip("/")
+
+    if env.get("ROUNDCUBE_OAUTH_ENABLED") == "true":
+        print("Checking OAuth redirects for both profiles...")
+        oauth_redirect(base_url)
+        oauth_redirect(env["ROUNDCUBE_BOB_URL"].rstrip("/"))
+        print("Roundcube OAuth smoke test passed.")
+        return 0
 
     print(f"Logging in as {env['ALICE_EMAIL']}...")
     alice = login(base_url, env["ALICE_EMAIL"], env["ALICE_PASSWORD"])

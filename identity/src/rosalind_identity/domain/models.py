@@ -1,0 +1,69 @@
+"""Framework-free identity values.
+
+Nothing here mentions Keycloak, JWT libraries, SQLAlchemy or HTTP. Adapters map
+their technology-specific values into these contracts.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+__all__ = [
+    "Account",
+    "AccountStatus",
+    "Principal",
+    "ResolvedEnvironment",
+    "VerifiedToken",
+]
+
+
+class AccountStatus(StrEnum):
+    ACTIVE = "active"
+    SUSPENDED = "suspended"
+    DELETED = "deleted"
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedToken:
+    """A token whose signature, issuer, audience and lifetime were validated."""
+
+    issuer: str
+    subject: str
+    client_id: str | None = None
+    scopes: frozenset[str] = field(default_factory=frozenset)
+    audiences: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Account:
+    """A Rosalind product account, keyed by an immutable internal id."""
+
+    account_id: uuid.UUID
+    status: AccountStatus = AccountStatus.ACTIVE
+
+
+@dataclass(frozen=True, slots=True)
+class Principal:
+    """The authenticated caller after account resolution."""
+
+    account_id: uuid.UUID
+    issuer: str
+    subject: str
+    client_id: str | None = None
+    scopes: frozenset[str] = field(default_factory=frozenset)
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedEnvironment:
+    """A user's personal data environment.
+
+    ``database_locator`` and ``secret_ref`` are internal references. Secrets are
+    resolved by trusted server-side code and never returned to clients.
+    """
+
+    environment_id: uuid.UUID
+    deployment_type: str
+    database_locator: str
+    secret_ref: str

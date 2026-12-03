@@ -5,8 +5,9 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from rosalind_identity.adapters.outbound.oidc import OIDCJWKSVerifier
 
 from rosalind_rag.adapters.outbound.llm.ollama import OllamaChatLLM
 from rosalind_rag.adapters.outbound.retrieval.http import HttpRetrievalClient
@@ -15,6 +16,8 @@ from rosalind_rag.application.ports import TokenVerifier, VerifiedToken
 from rosalind_rag.config import Settings, settings
 
 __all__ = [
+    "PUBLIC_PATHS",
+    "authenticate_request",
     "get_answer_service",
     "get_bearer_token",
     "get_settings",
@@ -22,6 +25,11 @@ __all__ = [
 ]
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+# Default-deny: every route is authenticated unless its path is listed here.
+PUBLIC_PATHS = frozenset(
+    {"/health", "/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"}
+)
 
 
 @lru_cache(maxsize=1)
@@ -31,12 +39,10 @@ def get_settings() -> Settings:
 
 @lru_cache(maxsize=1)
 def get_verifier() -> TokenVerifier:
-    from rosalind_rag.adapters.outbound.auth.keycloak import KeycloakJwtVerifier
-
     current = get_settings()
-    return KeycloakJwtVerifier(
-        url=current.keycloak_url,
-        realm=current.keycloak_realm,
+    issuer = f"{current.keycloak_url.rstrip('/')}/realms/{current.keycloak_realm}"
+    return OIDCJWKSVerifier(
+        issuer=issuer,
         audience=current.keycloak_audience,
     )
 
@@ -65,28 +71,66 @@ def get_answer_service() -> AnswerService:
     )
 
 
-def get_verified_token(
+def authenticate_request(
+    request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
     verifier: Annotated[TokenVerifier, Depends(get_verifier)],
-) -> tuple[str, VerifiedToken]:
+) -> None:
+    """Authenticate every non-public request before the route runs."""
+    if request.url.path in PUBLIC_PATHS:
+        return
+
     if not get_settings().auth_enabled:
-        return "", VerifiedToken(issuer="local", subject="anonymous")
+        request.state.verified_token = VerifiedToken(
+            issuer="local", subject="anonymous"
+        )
+        request.state.raw_token = ""
+        return
 
     token = credentials.credentials if credentials is not None else None
     verified = verifier.verify(token) if token is not None else None
-    if token is None or verified is None:
+    if verified is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return token, verified
+
+    if get_settings().enforce_scopes and "rag:query" not in verified.scopes:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    request.state.verified_token = verified
+    request.state.raw_token = token
 
 
-def get_bearer_token(
-    result: Annotated[tuple[str, VerifiedToken], Depends(get_verified_token)],
-) -> str:
-    return result[0]
+def get_verified_token(request: Request) -> VerifiedToken:
+    verified = getattr(request.state, "verified_token", None)
+    if not isinstance(verified, VerifiedToken):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return verified
+
+
+def get_bearer_token(request: Request) -> str:
+    if not get_settings().auth_enabled:
+        return ""
+
+    token = getattr(request.state, "raw_token", None)
+    if not isinstance(token, str) or not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return token
 
 
 RawTokenDep = Annotated[str, Depends(get_bearer_token)]
+VerifiedTokenDep = Annotated[VerifiedToken, Depends(get_verified_token)]

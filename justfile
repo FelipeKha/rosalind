@@ -20,6 +20,10 @@ default:
 up:
     docker compose up -d
 
+# Seed local beta users and the Roundcube OAuth client secret.
+keycloak-bootstrap:
+    ./keycloak/scripts/bootstrap-dev.sh
+
 down:
     docker compose down
 
@@ -60,7 +64,20 @@ mail-logs:
 mail-smoke:
     cd email-server && just smoke
 
-# Provision the read-only JMAP credential used by source-integration
+# Prove Stalwart accepts Keycloak tokens over IMAP/SMTP XOAUTH2
+mail-oauth-smoke:
+    cd email-server && just oauth-smoke
+
+# Enable Keycloak as the Stalwart authentication directory
+mail-enable-oidc:
+    cd email-server && just enable-oidc
+
+# Generate the dev TLS certificate required for XOAUTH2
+mail-certs:
+    cd email-server && just certs
+
+# Provision the read-only JMAP credential used by source-integration.
+# Run this before enabling OIDC if re-provisioning an existing stack.
 mail-integration-credential *ARGS:
     cd email-server && just integration-credential {{ARGS}}
 
@@ -71,8 +88,10 @@ mail-reset:
 mail-check:
     cd email-server && just check
 
-# Start the mail stack and then Roundcube
+# Start Keycloak, the mail stack, then per-profile Roundcube
 mail-dev:
+    docker compose up -d
+    ./keycloak/scripts/bootstrap-dev.sh
     cd email-server && just up
     cd roundcube && just up
 
@@ -188,6 +207,29 @@ contracts-test:
 
 contracts-check:
     cd contracts && just check
+
+
+# ==============================================================================
+# Shared identity
+# ==============================================================================
+
+identity-install:
+    cd identity && uv sync
+
+identity-format:
+    cd identity && just format
+
+identity-lint:
+    cd identity && just lint
+
+identity-typecheck:
+    cd identity && just typecheck
+
+identity-test:
+    cd identity && just test
+
+identity-check:
+    cd identity && just check
 
 
 # ==============================================================================
@@ -354,6 +396,14 @@ database-management-migrate:
 database-management-bind-principal *ARGS:
     cd database-management && uv run python -m rosalind_database_management bind-principal {{ARGS}}
 
+# Suspend/reactivate a Rosalind account by internal account id:
+#   just database-management-suspend-account --account <uuid>
+database-management-suspend-account *ARGS:
+    cd database-management && uv run python -m rosalind_database_management suspend-account {{ARGS}}
+
+database-management-activate-account *ARGS:
+    cd database-management && uv run python -m rosalind_database_management activate-account {{ARGS}}
+
 
 # ==============================================================================
 # Policy service
@@ -455,6 +505,7 @@ check:
     just backend-format
     just backend-check
     just contracts-check
+    just identity-check
     just database-management-check
     just source-integration-check
     just content-processing-check
@@ -474,6 +525,7 @@ check:
 ci:
     just backend-check
     just contracts-check
+    just identity-check
     just database-management-check
     just source-integration-check
     just content-processing-check

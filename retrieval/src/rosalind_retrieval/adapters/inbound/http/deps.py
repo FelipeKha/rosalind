@@ -8,17 +8,21 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from rosalind_identity import AuthenticationError
+from rosalind_identity.adapters.outbound.control_postgres import (
+    ControlAccountRepository,
+    ControlEnvironmentRepository,
+)
+from rosalind_identity.adapters.outbound.oidc import OIDCJWKSVerifier
+from rosalind_identity.application.authenticator import Authenticator
 
 from rosalind_retrieval.adapters.outbound.control.engine_registry import (
     EngineRegistry,
 )
 from rosalind_retrieval.adapters.outbound.control.environments import (
     ControlEnvironmentResolver,
-)
-from rosalind_retrieval.adapters.outbound.control.identity import (
-    ControlPrincipalResolver,
 )
 from rosalind_retrieval.adapters.outbound.embedding import build_embedder
 from rosalind_retrieval.adapters.outbound.persistence.uow import (
@@ -29,9 +33,20 @@ from rosalind_retrieval.application.ports import TokenVerifier, VerifiedToken
 from rosalind_retrieval.application.search import SearchConfig, SearchService
 from rosalind_retrieval.config import Settings, settings
 
-__all__ = ["get_search_service", "get_settings", "get_verified_token"]
+__all__ = [
+    "PUBLIC_PATHS",
+    "authenticate_request",
+    "get_search_service",
+    "get_settings",
+    "get_verified_token",
+]
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+# Default-deny: every route is authenticated unless its path is listed here.
+PUBLIC_PATHS = frozenset(
+    {"/health", "/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"}
+)
 
 
 @lru_cache(maxsize=1)
@@ -42,15 +57,36 @@ def get_settings() -> Settings:
 
 @lru_cache(maxsize=1)
 def get_verifier() -> TokenVerifier:
-    from rosalind_retrieval.adapters.outbound.auth.keycloak import (
-        KeycloakJwtVerifier,
+    current = get_settings()
+    issuer = f"{current.keycloak_url.rstrip('/')}/realms/{current.keycloak_realm}"
+    return OIDCJWKSVerifier(
+        issuer=issuer,
+        audience=current.keycloak_audience,
     )
 
+
+@lru_cache(maxsize=1)
+def get_account_repository() -> ControlAccountRepository:
     current = get_settings()
-    return KeycloakJwtVerifier(
-        url=current.keycloak_url,
-        realm=current.keycloak_realm,
-        audience=current.keycloak_audience,
+    return ControlAccountRepository(
+        control_database_url=current.control_database_url,
+        dev_account_id=current.dev_account_id,
+    )
+
+
+@lru_cache(maxsize=1)
+def get_environment_repository() -> ControlEnvironmentRepository:
+    return ControlEnvironmentRepository(
+        control_database_url=get_settings().control_database_url
+    )
+
+
+@lru_cache(maxsize=1)
+def get_authenticator() -> Authenticator:
+    return Authenticator(
+        verifier=get_verifier(),
+        accounts=get_account_repository(),
+        environments=get_environment_repository(),
     )
 
 
@@ -83,10 +119,7 @@ def get_search_service() -> SearchService:
     )
     return SearchService(
         config=config,
-        principal_resolver=ControlPrincipalResolver(
-            control_database_url=current.control_database_url,
-            dev_account_id=current.dev_account_id,
-        ),
+        principal_resolver=get_account_repository(),
         environment_resolver=ControlEnvironmentResolver(
             control_database_url=current.control_database_url,
             database_admin_url=current.database_admin_url,
@@ -97,16 +130,43 @@ def get_search_service() -> SearchService:
     )
 
 
-def get_verified_token(
+def authenticate_request(
+    request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
-    verifier: Annotated[TokenVerifier, Depends(get_verifier)],
-) -> VerifiedToken:
+    authenticator: Annotated[Authenticator, Depends(get_authenticator)],
+) -> None:
+    """Authenticate every non-public request before the route runs."""
+    if request.url.path in PUBLIC_PATHS:
+        return
+
     if not get_settings().auth_enabled:
-        return VerifiedToken(issuer="local", subject="anonymous")
+        request.state.verified_token = VerifiedToken(
+            issuer="local", subject="anonymous"
+        )
+        return
 
     token = credentials.credentials if credentials is not None else None
-    verified = verifier.verify(token) if token is not None else None
-    if verified is None:
+    required_scope = "retrieval:search" if get_settings().enforce_scopes else None
+    try:
+        principal = authenticator.authenticate(token, required_scope=required_scope)
+    except AuthenticationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+    request.state.verified_token = VerifiedToken(
+        issuer=principal.issuer,
+        subject=principal.subject,
+        client_id=principal.client_id,
+        scopes=principal.scopes,
+    )
+
+
+def get_verified_token(request: Request) -> VerifiedToken:
+    verified = getattr(request.state, "verified_token", None)
+    if not isinstance(verified, VerifiedToken):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",

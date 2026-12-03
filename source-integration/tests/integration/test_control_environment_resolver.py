@@ -17,7 +17,10 @@ _CONTROL_DDL = """
 CREATE SCHEMA IF NOT EXISTS control;
 CREATE TABLE control.environments (
     environment_id UUID PRIMARY KEY,
+    user_id UUID,
+    deployment_type TEXT NOT NULL DEFAULT 'local',
     database_name TEXT NOT NULL,
+    credentials_secret_ref TEXT NOT NULL DEFAULT 'rosalind/env/test',
     status TEXT NOT NULL
 );
 """

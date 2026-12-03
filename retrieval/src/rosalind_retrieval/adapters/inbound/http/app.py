@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from rosalind_retrieval.adapters.inbound.http.deps import authenticate_request
 from rosalind_retrieval.adapters.inbound.http.routes import health, search
 from rosalind_retrieval.adapters.outbound.control.environments import (
     EnvironmentNotFoundError,
@@ -31,7 +32,9 @@ def create_app() -> FastAPI:
         lifespan=_lifespan,
     )
     application.include_router(health.router)
-    application.include_router(search.router)
+    application.include_router(
+        search.router, dependencies=[Depends(authenticate_request)]
+    )
 
     @application.exception_handler(InvalidSearchRequest)
     async def _invalid(_: Request, exc: InvalidSearchRequest) -> JSONResponse:

@@ -19,6 +19,8 @@ docker network inspect rosalind-mail >/dev/null 2>&1 ||
 echo "Stopping any running mail servers..."
 docker compose stop mail-alice mail-bob >/dev/null 2>&1 || true
 
+./scripts/generate-dev-certs.sh
+
 echo "Rendering Stalwart provisioning plans..."
 python3 scripts/render-plans.py
 
@@ -35,6 +37,20 @@ docker compose --profile recovery run --rm provision-alice
 echo "Provisioning Bob..."
 docker compose --profile recovery run --rm provision-bob
 
+echo "Registering the dev TLS certificate..."
+python3 scripts/stalwart-tls.py \
+	--url "http://127.0.0.1:${MAIL_ALICE_RECOVERY_HTTP_PORT:-8182}" \
+	--user admin \
+	--password "$STALWART_RECOVERY_PASSWORD" \
+	--cert /etc/stalwart/tls/fullchain.pem \
+	--key /etc/stalwart/tls/privkey.pem
+python3 scripts/stalwart-tls.py \
+	--url "http://127.0.0.1:${MAIL_BOB_RECOVERY_HTTP_PORT:-8183}" \
+	--user admin \
+	--password "$STALWART_RECOVERY_PASSWORD" \
+	--cert /etc/stalwart/tls/fullchain.pem \
+	--key /etc/stalwart/tls/privkey.pem
+
 echo "Stopping recovery instances..."
 docker compose --profile recovery stop mail-alice-recovery mail-bob-recovery
 
@@ -43,4 +59,16 @@ date -u +"%Y-%m-%dT%H:%M:%SZ" >.state/provisioned
 
 echo "Starting mail servers..."
 docker compose up -d mail-alice mail-bob
+
+if [[ "${MAIL_PROVISION_INTEGRATION_CREDENTIAL:-true}" == "true" ]]; then
+	# Must run while the account password path is still the default; the
+	# resulting app password keeps working after OIDC is enabled.
+	python3 scripts/provision-integration-credential.py --profile alice ||
+		echo "warning: could not provision the source-integration credential" >&2
+fi
+
+if [[ "${MAIL_OIDC_ENABLED:-true}" == "true" ]]; then
+	./scripts/enable-oidc.sh
+fi
+
 echo "Provisioning complete."

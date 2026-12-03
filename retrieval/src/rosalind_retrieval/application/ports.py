@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
+from rosalind_identity import VerifiedToken
+
 from rosalind_retrieval.domain.search import ResolvedFilters, SortOrder
 
 __all__ = [
@@ -30,13 +32,6 @@ __all__ = [
     "UnitOfWorkFactory",
     "VerifiedToken",
 ]
-
-
-@dataclass(frozen=True, slots=True)
-class VerifiedToken:
-    issuer: str
-    subject: str
-    client_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

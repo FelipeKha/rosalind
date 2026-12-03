@@ -1,0 +1,194 @@
+"""Resolve validated identities and environments from the control schema.
+
+The control plane owns ``control.accounts``, ``control.principals`` and
+``control.environments`` (migrations live in the database-management service).
+This adapter uses narrow SQL so compute services need no import dependency on
+that service. It stores no credentials: environment resolution returns a secret
+reference, never a password.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
+
+from rosalind_identity.domain.errors import (
+    EnvironmentNotActiveError,
+    EnvironmentNotFoundError,
+    EnvironmentNotOwnedError,
+)
+from rosalind_identity.domain.models import (
+    Account,
+    AccountStatus,
+    ResolvedEnvironment,
+)
+
+__all__ = ["ControlAccountRepository", "ControlEnvironmentRepository"]
+
+_SELECT_ACCOUNT = text(
+    "SELECT a.account_id, a.status FROM control.accounts a "
+    "JOIN control.principals p ON p.account_id = a.account_id "
+    "WHERE p.issuer = :issuer AND p.subject = :subject"
+)
+_INSERT_ACCOUNT = text(
+    "INSERT INTO control.accounts (account_id, status, created_at) "
+    "VALUES (:account_id, 'active', now())"
+)
+_INSERT_PRINCIPAL = text(
+    "INSERT INTO control.principals (issuer, subject, account_id, created_at) "
+    "VALUES (:issuer, :subject, :account_id, now())"
+)
+_SELECT_ENVIRONMENT = text(
+    "SELECT environment_id, user_id, deployment_type, database_name, "
+    "credentials_secret_ref, status "
+    "FROM control.environments WHERE environment_id = :environment_id"
+)
+_SELECT_DEFAULT_ENVIRONMENT = text(
+    "SELECT environment_id, user_id, deployment_type, database_name, "
+    "credentials_secret_ref, status "
+    "FROM control.environments "
+    "WHERE user_id = :account_id AND status = 'active' "
+    "ORDER BY created_at LIMIT 1"
+)
+
+
+def _account_status(value: object) -> AccountStatus:
+    try:
+        return AccountStatus(str(value))
+    except ValueError:
+        return AccountStatus.SUSPENDED
+
+
+class ControlAccountRepository:
+    """Map ``(issuer, subject)`` to an internal account, optionally creating it."""
+
+    def __init__(
+        self,
+        *,
+        control_database_url: str,
+        engine: Engine | None = None,
+        provision: bool = True,
+        dev_issuer: str = "local",
+        dev_account_id: uuid.UUID | None = None,
+    ) -> None:
+        self._engine = engine or create_engine(control_database_url, pool_pre_ping=True)
+        self._provision = provision
+        self._dev_issuer = dev_issuer
+        self._dev_account_id = dev_account_id
+
+    def resolve(self, issuer: str, subject: str) -> uuid.UUID:
+        return self.resolve_or_provision(issuer, subject).account_id
+
+    def resolve_or_provision(self, issuer: str, subject: str) -> Account:
+        if issuer == self._dev_issuer and self._dev_account_id is not None:
+            return Account(account_id=self._dev_account_id, status=AccountStatus.ACTIVE)
+
+        existing = self.get(issuer, subject)
+        if existing is not None:
+            return existing
+        if not self._provision:
+            raise LookupError(f"no account for issuer={issuer!r}")
+
+        account_id = uuid.uuid4()
+        try:
+            with self._engine.begin() as connection:
+                connection.execute(_INSERT_ACCOUNT, {"account_id": account_id})
+                connection.execute(
+                    _INSERT_PRINCIPAL,
+                    {
+                        "issuer": issuer,
+                        "subject": subject,
+                        "account_id": account_id,
+                    },
+                )
+        except IntegrityError:
+            raced = self.get(issuer, subject)
+            if raced is None:
+                raise
+            return raced
+        return Account(account_id=account_id, status=AccountStatus.ACTIVE)
+
+    def get(self, issuer: str, subject: str) -> Account | None:
+        with self._engine.connect() as connection:
+            row = connection.execute(
+                _SELECT_ACCOUNT, {"issuer": issuer, "subject": subject}
+            ).first()
+        if row is None:
+            return None
+        return Account(account_id=row[0], status=_account_status(row[1]))
+
+
+class ControlEnvironmentRepository:
+    """Resolve an account's active environment, verifying ownership."""
+
+    def __init__(
+        self,
+        *,
+        control_database_url: str,
+        engine: Engine | None = None,
+    ) -> None:
+        self._engine = engine or create_engine(control_database_url, pool_pre_ping=True)
+
+    def resolve_active_database(self, environment_id: uuid.UUID) -> str:
+        """Return an active environment's database locator.
+
+        Used by trusted workers that receive an environment id from durable
+        orchestration. The id is treated as a lookup key: active status is
+        re-checked here, never assumed from the event payload.
+        """
+        row = self._by_id(environment_id)
+        if row is None:
+            raise EnvironmentNotFoundError(str(environment_id))
+        if row["status"] != "active":
+            raise EnvironmentNotActiveError(str(environment_id))
+        return str(row["database_name"])
+
+    def resolve_for_account(
+        self,
+        account_id: uuid.UUID,
+        requested_environment_id: uuid.UUID | None = None,
+    ) -> ResolvedEnvironment:
+        if requested_environment_id is not None:
+            row = self._by_id(requested_environment_id)
+            if row is None:
+                raise EnvironmentNotFoundError(str(requested_environment_id))
+            if row["user_id"] != account_id:
+                raise EnvironmentNotOwnedError(str(requested_environment_id))
+            if row["status"] != "active":
+                raise EnvironmentNotActiveError(str(requested_environment_id))
+        else:
+            row = self._default_for(account_id)
+            if row is None:
+                raise EnvironmentNotFoundError(str(account_id))
+
+        return ResolvedEnvironment(
+            environment_id=uuid.UUID(str(row["environment_id"])),
+            deployment_type=str(row["deployment_type"]),
+            database_locator=str(row["database_name"]),
+            secret_ref=str(row["credentials_secret_ref"]),
+        )
+
+    def _by_id(self, environment_id: uuid.UUID) -> dict[str, object] | None:
+        with self._engine.connect() as connection:
+            row = (
+                connection.execute(
+                    _SELECT_ENVIRONMENT, {"environment_id": environment_id}
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row is not None else None
+
+    def _default_for(self, account_id: uuid.UUID) -> dict[str, object] | None:
+        with self._engine.connect() as connection:
+            row = (
+                connection.execute(
+                    _SELECT_DEFAULT_ENVIRONMENT, {"account_id": account_id}
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row is not None else None

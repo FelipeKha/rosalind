@@ -6,9 +6,9 @@
 {"@type":"upsert","object":"Account","matchOn":["name","domainId"],"value":{"admin":{"@type":"User","name":"admin","domainId":"#domain","description":"Local administrator","roles":{"@type":"Admin"},"permissions":{"@type":"Inherit"},"credentials":{"0":{"@type":"Password","secret":"${STALWART_RECOVERY_PASSWORD}"}}}}}
 {"@type":"upsert","object":"Account","matchOn":["name","domainId"],"value":{"user":{"@type":"User","name":"${BOB_USER}","domainId":"#domain","description":"Bob local profile","roles":{"@type":"User"},"permissions":{"@type":"Inherit"},"credentials":{"0":{"@type":"Password","secret":"${BOB_PASSWORD}"}}}}}
 {"@type":"update","object":"SpamSettings","value":{"enable":false}}
-{"@type":"upsert","object":"NetworkListener","matchOn":["name"],"value":{"imap":{"name":"imap","protocol":"imap","bind":{"0.0.0.0:143":true},"useTls":false,"implicitTls":false}}}
-{"@type":"upsert","object":"NetworkListener","matchOn":["name"],"value":{"smtp":{"name":"smtp","protocol":"smtp","bind":{"0.0.0.0:25":true},"useTls":false,"implicitTls":false}}}
-{"@type":"upsert","object":"NetworkListener","matchOn":["name"],"value":{"submission":{"name":"submission","protocol":"smtp","bind":{"0.0.0.0:587":true},"useTls":false,"implicitTls":false}}}
+{"@type":"upsert","object":"NetworkListener","matchOn":["name"],"value":{"imap":{"name":"imap","protocol":"imap","bind":{"0.0.0.0:143":true},"useTls":true,"implicitTls":false}}}
+{"@type":"upsert","object":"NetworkListener","matchOn":["name"],"value":{"smtp":{"name":"smtp","protocol":"smtp","bind":{"0.0.0.0:25":true},"useTls":true,"implicitTls":false}}}
+{"@type":"upsert","object":"NetworkListener","matchOn":["name"],"value":{"submission":{"name":"submission","protocol":"smtp","bind":{"0.0.0.0:587":true},"useTls":true,"implicitTls":false}}}
 {"@type":"upsert","object":"NetworkListener","matchOn":["name"],"value":{"http":{"name":"http","protocol":"http","bind":{"0.0.0.0:8080":true},"useTls":false,"implicitTls":false}}}
 {"@type":"update","object":"Imap","value":{"allowPlainTextAuth":true}}
 {"@type":"update","object":"MtaExtensions","value":{"requireTls":{"else":"false"}}}
