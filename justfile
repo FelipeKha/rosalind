@@ -58,10 +58,6 @@ mail-down:
 mail-ps:
     docker ps --filter name=rosalind-mail-
 
-# Two-user proof of concept: provision Alice + Bob and verify gateway routing
-mail-smoke:
-    just mail-poc
-
 # Start Keycloak, control-plane database, gateway, then Bulwark
 mail-dev:
     docker compose up -d
@@ -377,10 +373,6 @@ jmap-gateway-down:
 jmap-gateway-logs:
     cd jmap-gateway && docker compose logs -f jmap-gateway
 
-# Two-user proof of concept: provision Alice + Bob and verify gateway routing
-mail-poc:
-    cd jmap-gateway && uv run python scripts/poc.py
-
 
 # ==============================================================================
 # Database management service (migrations)
@@ -409,25 +401,8 @@ control-plane-migrate:
 
 # Create the control-plane database (if missing) and run its migrations
 control-plane-bootstrap:
-    cd control-plane && uv run python -m rosalind_control_plane bootstrap-database
+    cd control-plane && uv run python scripts/bootstrap_database.py
     cd control-plane && just migrate
-
-# Resolve or create the account for a validated (issuer, subject)
-control-plane-ensure-account *ARGS:
-    cd control-plane && uv run python -m rosalind_control_plane ensure-account {{ARGS}}
-
-# Bind a validated Keycloak principal to an existing environment:
-#   just control-plane-bind-principal --environment <uuid> --issuer <iss> --subject <sub>
-control-plane-bind-principal *ARGS:
-    cd control-plane && uv run python -m rosalind_control_plane bind-principal {{ARGS}}
-
-# Suspend/reactivate a Rosalind account by internal account id:
-#   just control-plane-suspend-account --account <uuid>
-control-plane-suspend-account *ARGS:
-    cd control-plane && uv run python -m rosalind_control_plane suspend-account {{ARGS}}
-
-control-plane-activate-account *ARGS:
-    cd control-plane && uv run python -m rosalind_control_plane activate-account {{ARGS}}
 
 
 # ==============================================================================
@@ -506,6 +481,7 @@ shfmt:
 
 docker-lint:
     hadolint backend/Dockerfile
+    hadolint control-plane/Dockerfile
     hadolint jmap-gateway/Dockerfile
 
 docker-scan:

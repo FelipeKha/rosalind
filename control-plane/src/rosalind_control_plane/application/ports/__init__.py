@@ -17,7 +17,6 @@ from rosalind_control_plane.application.ports.mail_persistence import (
 )
 from rosalind_control_plane.application.ports.mail_runtime import (
     OneShotSpec,
-    ReadinessProbe,
     RuntimeHandle,
     RuntimeProvisioner,
     RuntimeSpec,
@@ -53,7 +52,6 @@ __all__ = [
     "MigrationEnvironment",
     "OneShotSpec",
     "ProvisioningDetails",
-    "ReadinessProbe",
     "ResolvedEnvironment",
     "RevisionCatalog",
     "RuntimeHandle",

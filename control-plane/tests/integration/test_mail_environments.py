@@ -9,13 +9,10 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
 from rosalind_control_plane.adapters.outbound.control_mail_environments import (
     ControlMailEnvironmentRegistry,
-)
-from rosalind_control_plane.adapters.outbound.control_principals import (
-    ControlPrincipalRegistry,
 )
 from rosalind_control_plane.application.ports.mail_environments import (
     ProvisioningDetails,
@@ -56,8 +53,27 @@ def _apply_control_migrations(url: str) -> None:
 
 
 def _account(url: str, subject: str) -> uuid.UUID:
-    registry = ControlPrincipalRegistry(url)
-    return registry.resolve_or_create("https://issuer.example", subject)
+    account_id = uuid.uuid4()
+    engine = create_engine(url)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO control.accounts "
+                "(account_id, status, created_at, updated_at) "
+                "VALUES (:id, 'active', now(), now())"
+            ),
+            {"id": account_id},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO control.principals "
+                "(issuer, subject, account_id, created_at) "
+                "VALUES ('https://issuer.example', :subject, :id, now())"
+            ),
+            {"subject": subject, "id": account_id},
+        )
+    engine.dispose()
+    return account_id
 
 
 def test_create_is_idempotent_per_operation_id() -> None:

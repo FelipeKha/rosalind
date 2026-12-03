@@ -1,7 +1,7 @@
 """Composition root for mail-environment provisioning.
 
 This is the only place that wires concrete adapters to the mail provisioning
-ports. CLI commands and Temporal activities call the same builder so they never
+ports. Temporal activities and tests call the same builder so they never
 diverge.
 """
 

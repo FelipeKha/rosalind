@@ -1,6 +1,5 @@
-# Migrator image scaffold. The release milestone bundles every service's
-# migrations under /app/migrations/<component_key> and the immutable release
-# manifests under /app/releases, then pins the image by digest.
+# Control-plane worker image. Migrations and provisioning run through Temporal
+# activities; there is no operator CLI in the service.
 FROM python:3.14-slim
 
 WORKDIR /app
@@ -13,4 +12,4 @@ RUN pip install --no-cache-dir .
 
 ENV ROSALIND_DB_CATALOG_ROOT=/app/migrations
 
-ENTRYPOINT ["rosalind-migrate"]
+ENTRYPOINT ["python", "-m", "rosalind_control_plane.adapters.inbound.worker"]

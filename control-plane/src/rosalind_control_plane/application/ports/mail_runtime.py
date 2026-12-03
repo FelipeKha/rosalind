@@ -14,7 +14,6 @@ from typing import Protocol
 
 __all__ = [
     "OneShotSpec",
-    "ReadinessProbe",
     "RuntimeHandle",
     "RuntimeProvisioner",
     "RuntimeSpec",
@@ -98,8 +97,3 @@ class RuntimeProvisioner(Protocol):
 
     def run_oneshot(self, spec: OneShotSpec) -> int:
         """Run a container to completion and return its exit code."""
-
-
-class ReadinessProbe(Protocol):
-    def is_ready(self, private_endpoint: str) -> bool:
-        """Return whether the environment answers its readiness check."""

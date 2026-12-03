@@ -32,9 +32,6 @@ from rosalind_control_plane.adapters.outbound.executor_applier import (
     ExecutorMigrationApplier,
 )
 from rosalind_control_plane.adapters.outbound.file_secrets import FileSecretStore
-from rosalind_control_plane.adapters.outbound.http_readiness import (
-    HttpReadinessProbe,
-)
 from rosalind_control_plane.adapters.outbound.mail_persistence import (
     PostgresS3MailPersistenceProvisioner,
 )
@@ -64,7 +61,6 @@ __all__ = [
     "EnvironmentNotFoundError",
     "ExecutorMigrationApplier",
     "FileSecretStore",
-    "HttpReadinessProbe",
     "PostgresDatabaseAdmin",
     "PostgresS3MailPersistenceProvisioner",
     "S3BucketAdmin",

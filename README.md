@@ -39,12 +39,12 @@ just up                       # Postgres, SeaweedFS, Keycloak, mail Postgres/S3
 just keycloak-bootstrap       # seed Alice/Bob + Bulwark OAuth/session secrets
 just control-plane-bootstrap  # create the control database and migrate it
 just jmap-gateway-up          # build and start the shared gateway
-just mail-poc                 # provision Alice + Bob and verify routing
 just bulwark-up               # start the webmail UI
 ```
 
-Open <http://localhost:8081> and sign in through Keycloak. See
-[`jmap-gateway/`](jmap-gateway/) for the gateway and
+Mail environments are provisioned by the control-plane workflow; there is no
+local CLI or PoC entrypoint. Open <http://localhost:8081> and sign in through
+Keycloak. See [`jmap-gateway/`](jmap-gateway/) for the gateway and
 [`docs/rosalind-docker-mvp-implementation-plan.md`](docs/rosalind-docker-mvp-implementation-plan.md)
 for the architecture. The legacy static Alice/Bob stack (`email-server/`) has
 been retired.
