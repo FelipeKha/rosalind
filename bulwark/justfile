@@ -1,0 +1,38 @@
+# Bulwark webmail sub-project
+#
+# Run `just` to see available recipes.
+
+set dotenv-load := true
+
+default:
+    @just --list
+
+# Start Bulwark (requires the email-server stack to be running)
+up:
+    @docker network inspect rosalind-mail >/dev/null 2>&1 || (echo "Start email-server first: (cd ../email-server && just up)" >&2; exit 1)
+    @test -f .env || (echo "Run 'just keycloak-bootstrap' from the repository root first" >&2; exit 1)
+    @grep -q '^BULWARK_OAUTH_CLIENT_SECRET=..*' .env || (echo "Run 'just keycloak-bootstrap' to write Bulwark secrets" >&2; exit 1)
+    docker compose up -d
+
+# Stop Bulwark (keeps volumes)
+down:
+    docker compose down
+
+# Show compose state
+ps:
+    docker compose ps
+
+# Follow Bulwark logs
+logs:
+    docker compose logs -f bulwark
+
+# Verify Bulwark health and both SSO routes
+smoke:
+    python3 scripts/smoke.py
+
+# Validate compose and smoke script
+config:
+    docker compose config -q
+
+check: config
+    python3 -m py_compile scripts/smoke.py

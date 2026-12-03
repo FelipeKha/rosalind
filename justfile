@@ -20,7 +20,7 @@ default:
 up:
     docker compose up -d
 
-# Seed local beta users and the Roundcube OAuth client secret.
+# Seed local beta users and the Bulwark OAuth/session secrets.
 keycloak-bootstrap:
     ./keycloak/scripts/bootstrap-dev.sh
 
@@ -43,7 +43,7 @@ dev-mcp:
 
 
 # ==============================================================================
-# Local email server + Roundcube
+# Local email server + Bulwark
 # ==============================================================================
 
 # Start the mail stack (provisions accounts on first run)
@@ -72,6 +72,10 @@ mail-oauth-smoke:
 mail-enable-oidc:
     cd email-server && just enable-oidc
 
+# Enable browser-facing JMAP CORS for Bulwark
+mail-enable-bulwark:
+    cd email-server && just enable-bulwark
+
 # Generate the dev TLS certificate required for XOAUTH2
 mail-certs:
     cd email-server && just certs
@@ -88,27 +92,27 @@ mail-reset:
 mail-check:
     cd email-server && just check
 
-# Start Keycloak, the mail stack, then per-profile Roundcube
+# Start Keycloak, the mail stack, then Bulwark
 mail-dev:
     docker compose up -d
     ./keycloak/scripts/bootstrap-dev.sh
     cd email-server && just up
-    cd roundcube && just up
+    cd bulwark && just up
 
-roundcube-up:
-    cd roundcube && just up
+bulwark-up:
+    cd bulwark && just up
 
-roundcube-down:
-    cd roundcube && just down
+bulwark-down:
+    cd bulwark && just down
 
-roundcube-logs:
-    cd roundcube && just logs
+bulwark-logs:
+    cd bulwark && just logs
 
-roundcube-smoke:
-    cd roundcube && just smoke
+bulwark-smoke:
+    cd bulwark && just smoke
 
-roundcube-check:
-    cd roundcube && just check
+bulwark-check:
+    cd bulwark && just check
 
 
 # ==============================================================================
@@ -515,7 +519,7 @@ check:
     just cli-format
     just cli-check
     just mail-check
-    just roundcube-check
+    just bulwark-check
     just shellcheck
     just shfmt
     just containers
@@ -534,7 +538,7 @@ ci:
     just rag-check
     just cli-check
     just mail-check
-    just roundcube-check
+    just bulwark-check
     just e2e-test
     just shellcheck
     just shfmt

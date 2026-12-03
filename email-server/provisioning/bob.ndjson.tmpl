@@ -10,6 +10,7 @@
 {"@type":"upsert","object":"NetworkListener","matchOn":["name"],"value":{"smtp":{"name":"smtp","protocol":"smtp","bind":{"0.0.0.0:25":true},"useTls":true,"implicitTls":false}}}
 {"@type":"upsert","object":"NetworkListener","matchOn":["name"],"value":{"submission":{"name":"submission","protocol":"smtp","bind":{"0.0.0.0:587":true},"useTls":true,"implicitTls":false}}}
 {"@type":"upsert","object":"NetworkListener","matchOn":["name"],"value":{"http":{"name":"http","protocol":"http","bind":{"0.0.0.0:8080":true},"useTls":false,"implicitTls":false}}}
+{"@type":"update","object":"Http","value":{"usePermissiveCors":true,"clientIpSource":"xForwardedFor","forwardedHops":1}}
 {"@type":"update","object":"Imap","value":{"allowPlainTextAuth":true}}
 {"@type":"update","object":"MtaExtensions","value":{"requireTls":{"else":"false"}}}
 {"@type":"update","object":"MtaStageAuth","value":{"saslMechanisms":{"else":"[plain, login]"}}}

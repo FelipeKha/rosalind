@@ -13,7 +13,7 @@ The Source Integration Service is the first ingestion component to implement. It
 
 For the first connector, it reads email data from the user's Stalwart instance through JMAP. It discovers mailboxes and emails, performs an initial synchronisation, detects subsequent changes, captures the original message content needed by downstream processing, persists source identity and lifecycle state, and emits durable events for the next pipeline stages.
 
-The service must make source changes observable in Rosalind without requiring repeated full imports. It must tolerate restarts, temporary source or storage failures, duplicate notifications, retries and concurrent changes made through Roundcube, IMAP or another client.
+The service must make source changes observable in Rosalind without requiring repeated full imports. It must tolerate restarts, temporary source or storage failures, duplicate notifications, retries and concurrent changes made through Bulwark, IMAP or another client.
 
 ### 1.1 Responsibilities
 
@@ -875,7 +875,7 @@ Test:
 
 ### 12.2 Stalwart integration tests
 
-Run a real Stalwart test instance and exercise changes through multiple interfaces where possible (JMAP, IMAP and the existing Roundcube client). Verify that the connector observes source changes regardless of which supported protocol made them.
+Run a real Stalwart test instance and exercise changes through multiple interfaces where possible (JMAP, IMAP and the existing Bulwark client). Verify that the connector observes source changes regardless of which supported protocol made them.
 
 Test at minimum:
 

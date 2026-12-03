@@ -31,19 +31,20 @@ This starts:
 
 ## Local email server (development)
 
-A separate, self-contained Stalwart + Roundcube stack lives in
-[`email-server/`](email-server/) and [`roundcube/`](roundcube/). It owns its own
+A separate, self-contained Stalwart + Bulwark stack lives in
+[`email-server/`](email-server/) and [`bulwark/`](bulwark/). It owns its own
 PostgreSQL and SeaweedFS services and does not touch the main Rosalind
 PostgreSQL or SeaweedFS volumes.
 
 ```bash
 just mail-up            # provisions on first run, then starts Alice and Bob
-just roundcube-up       # starts the webmail UI
+just bulwark-up         # starts the webmail UI
 just mail-smoke         # sends self and cross-profile test messages
-just roundcube-smoke    # verifies both profiles can log in through Roundcube
+just bulwark-smoke      # verifies JMAP and both SSO routes
 ```
 
-Open <http://localhost:8081> and sign in as either local profile:
+Open <http://localhost:8081>, choose Alice or Bob, and sign in through Keycloak
+(or with the local password):
 
 | Profile | Login | Password (local default) |
 |---|---|---|
@@ -52,7 +53,7 @@ Open <http://localhost:8081> and sign in as either local profile:
 
 Each profile has its own Stalwart instance, PostgreSQL database and SeaweedFS
 bucket. See [`email-server/README.md`](email-server/README.md) and
-[`roundcube/README.md`](roundcube/README.md) before changing the stack.
+[`bulwark/README.md`](bulwark/README.md) before changing the stack.
 
 ## Run the backend
 

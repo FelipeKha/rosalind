@@ -12,7 +12,7 @@
 
 Establish a unified authentication architecture across Rosalind and the email stack using Keycloak as the initial Identity Provider (IdP).
 
-The system should give users one identity and sign-in experience across Rosalind applications and, where the integration is validated, Roundcube and Stalwart. It should also provide distinct machine identities for background workers and internal services.
+The system should give users one identity and sign-in experience across Rosalind applications and, where the integration is validated, Bulwark and Stalwart. It should also provide distinct machine identities for background workers and internal services.
 
 Keycloak is responsible for authenticating principals and issuing tokens. Rosalind remains responsible for its internal account model, mapping authenticated identities to personal data environments, and enforcing application access rules.
 
@@ -29,7 +29,7 @@ A user authenticates through Keycloak. Rosalind APIs validate the resulting acce
 
 Background services authenticate independently using their own service identities. They never reuse a human's browser token or share one generic service credential across all workloads.
 
-Stalwart should accept Keycloak-issued access tokens through its external OIDC directory integration. Roundcube should use Keycloak OAuth2 where compatible with the existing dynamic per-profile mail routing; that compatibility must be proven before removing the current login path.
+Stalwart should accept Keycloak-issued access tokens through its external OIDC directory integration. Bulwark should use Keycloak OIDC and reach each per-profile Stalwart instance over JMAP; the existing password login path remains available until the full flow has passed end-to-end tests.
 
 ---
 
@@ -49,7 +49,7 @@ Stalwart should accept Keycloak-issued access tokens through its external OIDC d
 | Service-to-service authentication | OAuth 2.0 Client Credentials, separate client per workload |
 | Service client authentication | Private-key JWT or another supported asymmetric client-authentication method in production; client secret only for local development if needed |
 | Stalwart authentication | External OIDC directory accepting Keycloak access tokens |
-| Roundcube authentication | Generic OAuth2 provider, subject to integration test with existing host routing |
+| Bulwark authentication | OIDC provider plus per-server JMAP routing |
 | Database authentication | Dedicated PostgreSQL roles and credentials; not Keycloak bearer tokens |
 | Object storage authentication | S3-compatible credentials or scoped short-lived credentials; not direct human OIDC tokens by default |
 | Temporal authentication | TLS/mTLS and the configured Temporal service-authentication model; not assumed to use Keycloak automatically |
@@ -89,7 +89,7 @@ flowchart TB
         WEB[Rosalind Web]
         CLI[Rosalind CLI]
         MCP[MCP client]
-        RC[Roundcube]
+        BW[Bulwark]
     end
 
     subgraph CONTROL[Rosalind control plane]
@@ -196,7 +196,7 @@ Suggested initial inventory:
 | `rosalind-mcp` | Client appropriate to MCP host flow | MCP access to Rosalind APIs | OAuth2/OIDC flow supported by MCP client |
 | `rosalind-rag-api` | Resource server/API audience configuration | Accept tokens intended for RAG API | Token validation, not a user login client |
 | `rosalind-control-api` | Resource server/API audience configuration | Accept tokens intended for control-plane API | Token validation |
-| `roundcube-webmail` | Confidential | Roundcube OAuth2 login | Client secret or stronger supported client authentication |
+| `bulwark-webmail` | Confidential | Bulwark OIDC login | Client secret or stronger supported client authentication |
 | `rosalind-source-worker` | Confidential service client | Source integration background work | Client Credentials |
 | `rosalind-content-worker` | Confidential service client | Content extraction background work | Client Credentials |
 | `rosalind-indexing-worker` | Confidential service client | Chunking and indexing background work | Client Credentials |
@@ -387,30 +387,30 @@ Use the OAuth/OIDC flow supported by the MCP client and host. The MCP-facing ser
 
 Do not treat the agent's name or a user-supplied header as an authenticated identity. The calling principal must be established from validated credentials.
 
-### 8.4 Roundcube
+### 8.4 Bulwark
 
-Register Roundcube as a confidential OAuth2 client, with an exact redirect URI and a secret stored outside source control. Configure the generic OAuth2 provider with Keycloak's authorization, token and user-identity endpoints, the required scopes, and the expected username/email claim.
+Register Bulwark as a confidential OIDC client with PKCE and a secret stored outside source control. Configure it with Keycloak's discovery document, the required scopes, and a callback under the webmail origin. Stalwart still owns accounts and tokens; Bulwark only reads and writes mail over JMAP.
 
-Roundcube's documented OAuth2 integration has specific prerequisites:
+The local architecture uses one Bulwark instance with two JMAP server entries, one per Stalwart profile. Both entries use the same Keycloak issuer; the login page lets the user choose the profile and then starts the provider sign-in. Password login can auto-pick the profile from the typed email domain.
 
-- The provider must support the token-endpoint client authentication method expected by the installed Roundcube version (the current generic configuration documentation specifies `client_secret_post`).
-- Both IMAP and SMTP servers must support XOAUTH2.
-- The callback URL must exactly match the registered redirect URI.
-- The connected mailbox identity (email/username) must be available to Roundcube.
+Bulwark's documented requirements are:
 
-**Important routing caveat:** the current Rosalind mail architecture uses one Roundcube login page and `virtuser_query` to map a login to a per-profile Stalwart host. Roundcube's OAuth2 documentation instructs deployments to configure fixed IMAP and SMTP hosts. Do not assume that generic OAuth2 and the existing dynamic host-routing plugin work together.
+- Stalwart 0.16.6 or newer; Stalwart 1.x needs a current Bulwark release.
+- JMAP enabled and reachable from the browser.
+- Permissive CORS on Stalwart for the webmail origin in local development.
+- A token audience that includes `stalwart-mail` (the `stalwart-mail-audience` client scope).
+- An exactly registered callback URL (the local development client uses locale-prefixed wildcard URLs).
 
 Before replacing the current login path, implement a proof of concept that verifies:
 
-1. Keycloak login and callback work.
-2. Roundcube obtains and refreshes the expected tokens.
-3. The mailbox identity maps to the correct Rosalind profile.
-4. `virtuser_query` or an alternative routing mechanism selects the correct Stalwart instance.
-5. IMAP XOAUTH2 authenticates to that instance.
-6. SMTP XOAUTH2 authenticates if submission is in scope.
-7. Logout, token expiry and account suspension behave correctly.
+1. Keycloak login and callback work from the webmail origin.
+2. Bulwark obtains and refreshes the expected tokens.
+3. The selected server entry reaches the correct Stalwart instance over JMAP.
+4. Stalwart accepts the token audience and scopes.
+5. Logout, token expiry and account suspension behave correctly.
+6. Password login and SSO coexist during the transition.
 
-If the fixed-host limitation prevents dynamic routing, evaluate a stable IMAP/SMTP gateway that routes to the correct backend, or separate Roundcube instances per profile. Until one approach is proven, retain the current login flow as a compatibility path and do not claim complete Roundcube SSO.
+With more than one JMAP server, Bulwark deliberately disables silent auto-SSO and shows a server picker so users are not pinned to the first entry. Password login still auto-picks by email domain. Until the full flow has passed end-to-end tests, retain the existing compatible login path and do not claim complete webmail SSO.
 
 ---
 
@@ -534,7 +534,7 @@ Keycloak should not be forced into protocols and components that use different s
 |---|---|
 | Rosalind Web / CLI / MCP | Keycloak OIDC access tokens |
 | FastAPI APIs | Validate Keycloak access tokens |
-| Roundcube | Keycloak OAuth2, subject to routing POC |
+| Bulwark | Keycloak OIDC plus per-server JMAP routing |
 | Stalwart JMAP / IMAP / SMTP | Stalwart external OIDC directory and access-token validation |
 | Background workers | Keycloak service identity for internal APIs; separate source credentials where needed |
 | PostgreSQL | Dedicated database roles/passwords or supported certificate-based auth; credentials from secrets manager |
@@ -651,7 +651,7 @@ Allow additional identity providers only through an authenticated linking flow t
 
 ### 14.1 Transport and secrets
 
-- Require TLS for Keycloak, public APIs, Roundcube and Stalwart when exposed beyond a private local development network.
+- Require TLS for Keycloak, public APIs, Bulwark and Stalwart when exposed beyond a private local development network.
 - Keep client secrets, signing keys, source tokens, database credentials and S3 credentials in a secrets manager or protected local secret store.
 - Never log Authorization headers, access tokens, refresh tokens or client secrets.
 - Use exact redirect URI allowlists; no broad wildcard redirects in production.
@@ -732,16 +732,16 @@ Do not log raw JWTs, email contents, prompts, extracted text or embeddings. Keep
 - Read-only source integration permissions are enforced at the server where supported.
 - Token refresh, expiry and revocation behaviour are documented and tested.
 
-### 15.5 Roundcube integration spike
+### 15.5 Bulwark integration spike
 
 Treat this as a separate gating work item:
 
-- Confirm the installed Roundcube version and generic OAuth2 configuration.
-- Verify Keycloak token-endpoint client authentication compatibility.
-- Verify Roundcube receives the mailbox identity claim.
-- Verify XOAUTH2 support in both IMAP and SMTP paths.
-- Verify the existing `virtuser_query` dynamic host routing with OAuth enabled.
-- If incompatible, test a stable mail gateway or per-profile Roundcube deployment.
+- Confirm the installed Bulwark and Stalwart versions are compatible.
+- Verify Bulwark's OIDC callback and Keycloak client authentication.
+- Verify each JMAP server entry reaches the correct Stalwart instance.
+- Verify browser-facing JMAP works with the configured CORS policy.
+- Verify Stalwart accepts the token audience and scopes over JMAP.
+- Verify logout, token expiry and account suspension.
 - Do not remove password login until the full flow has passed end-to-end tests.
 
 ### 15.6 Overall acceptance criteria
@@ -755,7 +755,7 @@ The unified identity milestone is complete when:
 5. Each background service authenticates with a distinct service identity.
 6. Workers cannot obtain arbitrary user database access by changing job payload identifiers.
 7. Stalwart accepts properly scoped Keycloak access tokens for the validated mail protocols.
-8. Roundcube's compatibility with dynamic per-profile routing is proven, or a documented alternative is selected while the existing login path remains available.
+8. Bulwark's per-server JMAP routing and Keycloak SSO are proven, or a documented alternative is selected while the existing login path remains available.
 9. Account suspension, session revocation and source/mailbox lifecycle actions have explicit, tested behaviour.
 10. Negative cross-account and cross-environment access tests pass.
 
@@ -812,13 +812,13 @@ The unified identity milestone is complete when:
 - Test mailbox suspension and token expiry/revocation behaviour.
 - Keep mailbox provisioning separate from user authentication.
 
-### Milestone 7 — Roundcube OAuth2 proof of concept
+### Milestone 7 — Bulwark OIDC/JMAP proof of concept
 
-- Register a confidential Roundcube client.
-- Configure generic OAuth2 and callback.
-- Test token exchange and XOAUTH2.
-- Test the existing `virtuser_query` host routing.
-- Select a stable mail gateway or per-profile Roundcube alternative if required.
+- Register a confidential Bulwark client.
+- Configure Keycloak OIDC and the callback.
+- Configure both Stalwart JMAP server entries and browser CORS.
+- Test token exchange and JMAP access for each profile.
+- Verify the server picker and optional password auto-pick by domain.
 - Remove the old password path only after acceptance criteria pass.
 
 ### Milestone 8 — Production hardening
@@ -893,8 +893,8 @@ Those are separate capabilities or integration decisions. Basic authentication, 
 - [Keycloak — Service accounts and Client Credentials](https://www.keycloak.org/docs/latest/server_admin/#_service_accounts)
 - [Stalwart — External OpenID Connect directory](https://stalw.art/docs/auth/directories/oidc/)
 - [Stalwart — OpenID Connect authentication backend](https://stalw.art/docs/auth/backend/oidc/)
-- [Roundcube — OAuth2 configuration](https://github.com/roundcube/roundcubemail/wiki/Configuration%3A-OAuth2)
+- [Bulwark — Authentication](https://bulwarkmail.org/docs/getting-started/configuration/authentication)
 - [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html)
 - [OAuth 2.0 Security Best Current Practice (RFC 9700)](https://www.rfc-editor.org/rfc/rfc9700.html)
 
-Vendor integration details can change by version. Confirm all Keycloak, Stalwart and Roundcube configuration against the exact versions deployed, especially the Roundcube dynamic-host-routing compatibility described in §8.4.
+Vendor integration details can change by version. Confirm all Keycloak, Stalwart and Bulwark configuration against the exact versions deployed, especially the per-server JMAP routing described in §8.4.

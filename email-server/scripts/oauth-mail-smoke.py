@@ -3,7 +3,7 @@
 
 Obtains a user access token through the dev-only ``rosalind-mail-test`` public
 client, then authenticates to IMAP and SMTP over STARTTLS. This tests the
-Stalwart side of mail SSO independently of Roundcube.
+Stalwart side of mail SSO independently of the webmail client.
 """
 
 from __future__ import annotations

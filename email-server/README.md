@@ -20,19 +20,19 @@ Default local passwords are in `.env.example`. They are development-only.
 
 ```sh
 (cd .. && docker compose up -d)     # Keycloak and Rosalind infrastructure
-(cd .. && just keycloak-bootstrap)  # beta users + Roundcube OAuth secret
+(cd .. && just keycloak-bootstrap)  # beta users + Bulwark OAuth/session secrets
 cp .env.example .env                # optional; compose has the same defaults
 just up                             # provision, enable OIDC, start servers
 just oauth-smoke                    # Keycloak token -> IMAP/SMTP XOAUTH2
 ```
 
-Start the Roundcube web client from the sibling sub-project:
+Start the Bulwark web client from the sibling sub-project:
 
 ```sh
-cd ../roundcube && just up
+cd ../bulwark && just up
 ```
 
-Open <http://localhost:8081> for Alice or <http://localhost:8082> for Bob.
+Open <http://localhost:8081>, choose Alice or Bob, and sign in through Keycloak.
 
 ## How provisioning works
 
@@ -66,7 +66,11 @@ issuer and `stalwart-mail` audience against the realm.
 Stalwart accepts XOAUTH2/OAUTHBEARER **only over TLS**, so the provisioning
 steps generate a self-signed dev certificate (`scripts/generate-dev-certs.sh`)
 and register it with Stalwart. IMAP and submission listeners use STARTTLS.
-Roundcube connects with `tls://mail-alice` / `tls://mail-bob`.
+
+Bulwark talks JMAP over the loopback HTTP listeners. Provisioning enables
+`Http.usePermissiveCors` and makes Stalwart read the browser address from
+`X-Forwarded-For`. For an existing local mail stack, run `just enable-bulwark`
+once so the browser can reach JMAP from the webmail origin.
 
 The source-integration connector does not use OAuth: Stalwart app passwords
 continue to work with an external directory. Provisioning creates that
@@ -102,12 +106,15 @@ stays on the private `rosalind-mail` Docker network.
 | SeaweedFS S3 | `127.0.0.1:8334` |
 | Alice IMAP / submission / SMTP | `1143` / `1587` / `1025` |
 | Bob IMAP / submission / SMTP | `2143` / `2587` / `2025` |
+| Alice JMAP (browser-facing) | `127.0.0.1:8180` |
+| Bob JMAP (browser-facing) | `127.0.0.1:8181` |
 
 ## Local-development security notes
 
-This stack uses plaintext IMAP and SMTP on a private Docker network so local
-development stays simple. Do not expose these ports beyond loopback. A TLS
-profile (self-signed or mkcert certificates) is a follow-up, not part of v1.
+This stack uses plaintext IMAP, SMTP and JMAP on a private Docker network and
+loopback so local development stays simple. Do not expose these ports beyond
+loopback. A TLS profile (self-signed or mkcert certificates) is a follow-up,
+not part of v1.
 
 ## Data and backups
 
