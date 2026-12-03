@@ -25,3 +25,7 @@ check: lint typecheck test
 
 serve:
     uv run rosalind-jmap-gateway
+
+# Two-user proof of concept (requires the full local stack)
+poc:
+    uv run python scripts/poc.py

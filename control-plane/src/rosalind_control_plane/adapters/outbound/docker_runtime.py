@@ -70,6 +70,7 @@ class DockerRuntimeProvisioner:
         try:
             container = self._client.containers.get(spec.container_name)
         except NotFound:
+            self._ensure_image(spec.image)
             volumes = {
                 spec.volume_name: {
                     "bind": spec.data_mount_path,
@@ -89,6 +90,7 @@ class DockerRuntimeProvisioner:
                 "volumes": volumes,
                 "network": spec.network_name,
                 "restart_policy": {"Name": "unless-stopped"},
+                "extra_hosts": {"host.docker.internal": "host-gateway"},
             }
             if spec.memory_limit is not None:
                 options["mem_limit"] = spec.memory_limit
@@ -148,6 +150,7 @@ class DockerRuntimeProvisioner:
         )
 
     def run_oneshot(self, spec: OneShotSpec) -> int:
+        self._ensure_image(spec.image)
         if spec.name:
             try:
                 self._client.containers.get(spec.name).remove(force=True)
@@ -174,3 +177,9 @@ class DockerRuntimeProvisioner:
             return self._client.containers.get(runtime_ref)
         except NotFound:
             return None
+
+    def _ensure_image(self, image: str) -> None:
+        try:
+            self._client.images.get(image)
+        except NotFound:
+            self._client.images.pull(image)

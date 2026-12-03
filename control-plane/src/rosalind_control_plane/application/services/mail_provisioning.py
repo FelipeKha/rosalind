@@ -23,7 +23,6 @@ from rosalind_control_plane.application.ports.mail_persistence import (
 )
 from rosalind_control_plane.application.ports.mail_runtime import (
     OneShotSpec,
-    ReadinessProbe,
     RuntimeProvisioner,
     RuntimeSpec,
 )
@@ -72,7 +71,6 @@ class MailProvisioningService:
         registry: MailEnvironmentRegistry,
         persistence: MailPersistenceProvisioner,
         runtime: RuntimeProvisioner,
-        readiness: ReadinessProbe,
         configurator: StalwartConfigurator,
         image: str,
         cli_image: str,
@@ -89,7 +87,6 @@ class MailProvisioningService:
         self._registry = registry
         self._persistence = persistence
         self._runtime = runtime
-        self._readiness = readiness
         self._configurator = configurator
         self._image = image
         self._cli_image = cli_image
@@ -108,7 +105,12 @@ class MailProvisioningService:
             account_id=request.account_id,
             provisioning_operation_id=request.operation_id,
         )
+        names = _Names(self._prefix, environment.environment_id)
         if environment.status is MailEnvironmentStatus.READY:
+            # Re-assert routing: a gateway restart/redeploy drops its dynamic
+            # network attachments even though the environment stays ready.
+            self._runtime.ensure_network(names.network)
+            self._runtime.connect_network(self._gateway_container, names.network)
             return environment
         if environment.status is not MailEnvironmentStatus.PROVISIONING:
             validate_transition(environment.status, MailEnvironmentStatus.PROVISIONING)
@@ -116,7 +118,6 @@ class MailProvisioningService:
                 environment.environment_id, MailEnvironmentStatus.PROVISIONING
             )
 
-        names = _Names(self._prefix, environment.environment_id)
         labels = {
             "rosalind.environment": str(environment.environment_id),
             "rosalind.account": str(environment.account_id),
@@ -145,7 +146,7 @@ class MailProvisioningService:
                 )
             )
             self._runtime.start(recovery.runtime_ref)
-            self._wait_ready(recovery.private_endpoint)
+            self._wait_ready(recovery.runtime_ref)
 
             exit_code = self._runtime.run_oneshot(
                 OneShotSpec(
@@ -188,7 +189,7 @@ class MailProvisioningService:
                 )
             )
             self._runtime.start(handle.runtime_ref)
-            self._wait_ready(handle.private_endpoint)
+            self._wait_ready(handle.runtime_ref)
 
             self._registry.update_details(
                 environment.environment_id,
@@ -248,7 +249,7 @@ class MailProvisioningService:
             )
         try:
             self._runtime.start(environment.runtime_ref)
-            self._wait_ready(environment.private_endpoint)
+            self._wait_ready(environment.runtime_ref)
         except Exception as exc:
             self._registry.update_status(
                 environment_id,
@@ -311,14 +312,14 @@ class MailProvisioningService:
             nano_cpus=self._nano_cpus,
         )
 
-    def _wait_ready(self, endpoint: str) -> None:
+    def _wait_ready(self, runtime_ref: str) -> None:
         deadline = self._clock() + self._readiness_timeout
         while True:
-            if self._readiness.is_ready(endpoint):
+            if self._runtime.status(runtime_ref).healthy:
                 return
             if self._clock() >= deadline:
                 raise MailProvisioningError(
-                    f"environment at {endpoint} did not become ready"
+                    f"container {runtime_ref} did not become healthy"
                 )
             self._sleep(self._readiness_poll)
 

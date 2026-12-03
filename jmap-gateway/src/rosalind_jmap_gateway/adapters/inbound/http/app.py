@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response, status
@@ -109,21 +109,28 @@ def create_app(
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/.well-known/jmap")
-    async def session(request: Request) -> Response:
+    async def session_response(request: Request, path: str) -> Response:
         config = _config(request)
         route = _route(request)
+        headers = _upstream_headers(request, config)
+        url = f"{route.endpoint.rstrip('/')}{path}"
         response = await _upstream(request).request(
-            method="GET",
-            url=f"{route.endpoint.rstrip('/')}/.well-known/jmap",
-            headers=_upstream_headers(request, config),
+            method="GET", url=url, headers=headers
         )
+        # Stalwart redirects ``/.well-known/jmap`` to ``/jmap/session``. Follow
+        # it server-side so the browser only ever sees gateway URLs.
         if response.status_code in _REDIRECTS:
-            headers = response_headers(response.headers)
-            location = headers.get("location")
+            location = response.headers.get("location")
+            if location:
+                response = await _upstream(request).request(
+                    method="GET", url=urljoin(url, location), headers=headers
+                )
+        if response.status_code in _REDIRECTS:
+            out = response_headers(response.headers)
+            location = out.get("location")
             if location is not None:
-                headers["location"] = rebase_url(location, config.public_url)
-            return Response(status_code=response.status_code, headers=headers)
+                out["location"] = rebase_url(location, config.public_url)
+            return Response(status_code=response.status_code, headers=out)
 
         content_type = response.headers.get("content-type", "")
         if "application/json" in content_type:
@@ -142,6 +149,14 @@ def create_app(
             status_code=response.status_code,
             headers=response_headers(response.headers),
         )
+
+    @app.get("/.well-known/jmap")
+    async def session(request: Request) -> Response:
+        return await session_response(request, "/.well-known/jmap")
+
+    @app.get("/jmap/session")
+    async def session_alias(request: Request) -> Response:
+        return await session_response(request, "/jmap/session")
 
     @app.post("/jmap")
     @app.post("/jmap/")

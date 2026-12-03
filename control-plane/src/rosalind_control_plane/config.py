@@ -7,6 +7,8 @@ the environment; secret values are never persisted in the control plane.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -51,15 +53,16 @@ class Settings(BaseSettings):
     mail_cli_image: str = "stalwartlabs/cli:2.0.1"
     mail_container_prefix: str = "rosalind-mail"
     mail_gateway_container: str = "rosalind-jmap-gateway"
-    mail_config_root: str = "/var/lib/rosalind/mail/config"
-    secret_root: str = "/var/lib/rosalind/secrets"
+    mail_config_root: str = str(Path.home() / ".rosalind" / "mail" / "config")
+    secret_root: str = str(Path.home() / ".rosalind" / "secrets")
     mail_database_admin_url: str = (
         "postgresql+psycopg://rosalind_mail:rosalind_mail@localhost:5433/postgres"
     )
     mail_postgres_cluster_id: str = "mail-local"
-    mail_postgres_host: str = "mail-db"
-    mail_postgres_port: int = 5432
-    mail_s3_endpoint: str = "http://mail-s3:8333"
+    mail_postgres_host: str = "host.docker.internal"
+    mail_postgres_port: int = 5433
+    mail_s3_endpoint: str = "http://host.docker.internal:8334"
+    mail_s3_admin_endpoint: str = "http://localhost:8334"
     mail_s3_access_key: str = "rosalind_mail"
     mail_s3_secret_key: str = "rosalind_mail"
     mail_s3_region: str = "us-east-1"

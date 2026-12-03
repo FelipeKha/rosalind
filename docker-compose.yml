@@ -35,6 +35,46 @@ services:
       timeout: 5s
       retries: 10
 
+  # Shared mail infrastructure. The control plane creates one PostgreSQL
+  # database and one S3 bucket per user; Stalwart containers are dynamic.
+  mail-postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${MAIL_PG_USER:-rosalind_mail}
+      POSTGRES_PASSWORD: ${MAIL_PG_PASSWORD:-rosalind_mail}
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:${MAIL_PG_PORT:-5433}:5432"
+    volumes:
+      - mail_postgres_data:/var/lib/postgresql
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${MAIL_PG_USER:-rosalind_mail} -d postgres",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  mail-seaweedfs:
+    image: chrislusf/seaweedfs:4.48
+    command: server -dir=/data -s3
+    environment:
+      AWS_ACCESS_KEY_ID: ${MAIL_S3_ACCESS_KEY_ID:-rosalind_mail}
+      AWS_SECRET_ACCESS_KEY: ${MAIL_S3_SECRET_KEY:-rosalind_mail}
+    ports:
+      - "127.0.0.1:${MAIL_S3_PORT:-8334}:8333"
+    volumes:
+      - mail_seaweedfs_data:/data
+    healthcheck:
+      test:
+        ["CMD-SHELL", "curl -fsS http://localhost:9333/cluster/healthz >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
+
   keycloak-db:
     image: postgres:18
     environment:
@@ -88,3 +128,5 @@ volumes:
   postgres_data:
   seaweedfs_data:
   keycloak_db_data:
+  mail_postgres_data:
+  mail_seaweedfs_data:

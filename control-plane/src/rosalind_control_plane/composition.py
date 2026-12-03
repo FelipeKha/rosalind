@@ -16,9 +16,6 @@ from rosalind_control_plane.adapters.outbound.docker_runtime import (
     DockerRuntimeProvisioner,
 )
 from rosalind_control_plane.adapters.outbound.file_secrets import FileSecretStore
-from rosalind_control_plane.adapters.outbound.http_readiness import (
-    HttpReadinessProbe,
-)
 from rosalind_control_plane.adapters.outbound.mail_persistence import (
     PostgresS3MailPersistenceProvisioner,
 )
@@ -40,7 +37,7 @@ def build_mail_provisioning_service(
     config = config or settings
     secrets = FileSecretStore(Path(config.secret_root))
     buckets = S3BucketAdmin(
-        endpoint_url=config.mail_s3_endpoint,
+        endpoint_url=config.mail_s3_admin_endpoint,
         access_key=config.mail_s3_access_key,
         secret_key=config.mail_s3_secret_key,
         region=config.mail_s3_region,
@@ -65,7 +62,6 @@ def build_mail_provisioning_service(
         registry=ControlMailEnvironmentRegistry(config.control_database_url),
         persistence=persistence,
         runtime=DockerRuntimeProvisioner(),
-        readiness=HttpReadinessProbe(),
         configurator=configurator,
         image=config.mail_image,
         cli_image=config.mail_cli_image,

@@ -134,9 +134,10 @@ class FakePersistence:
 
 
 class FakeRuntime:
-    def __init__(self, *, oneshot_exit: int = 0) -> None:
+    def __init__(self, *, oneshot_exit: int = 0, healthy: bool = True) -> None:
         self.calls: list[tuple[str, ...]] = []
         self.oneshot_exit = oneshot_exit
+        self.healthy = healthy
 
     def ensure_network(self, network_name: str) -> None:
         self.calls.append(("network", network_name))
@@ -170,19 +171,11 @@ class FakeRuntime:
         self.calls.append(("remove-volume", volume_name))
 
     def status(self, runtime_ref: str) -> RuntimeStatus:
-        return RuntimeStatus(running=True, healthy=True)
+        return RuntimeStatus(running=self.healthy, healthy=self.healthy)
 
     def run_oneshot(self, spec: OneShotSpec) -> int:
         self.calls.append(("oneshot", spec.name))
         return self.oneshot_exit
-
-
-class FakeReadiness:
-    def __init__(self, *, ready: bool = True) -> None:
-        self.ready = ready
-
-    def is_ready(self, private_endpoint: str) -> bool:
-        return self.ready
 
 
 class FakeConfigurator:
@@ -231,7 +224,6 @@ def _service(
     registry: FakeRegistry | None = None,
     persistence: FakePersistence | None = None,
     runtime: FakeRuntime | None = None,
-    readiness: FakeReadiness | None = None,
     readiness_timeout: float = 5.0,
 ) -> tuple[MailProvisioningService, FakeRegistry, FakePersistence, FakeRuntime]:
     registry = registry or FakeRegistry()
@@ -241,7 +233,6 @@ def _service(
         registry=registry,
         persistence=persistence,
         runtime=runtime,
-        readiness=readiness or FakeReadiness(),
         configurator=FakeConfigurator(),
         image="stalwart:test",
         cli_image="cli:test",
@@ -289,12 +280,17 @@ def test_provision_retry_is_idempotent_once_ready() -> None:
     request = _request()
 
     first = service.provision(request)
-    calls = list(runtime.calls)
+    calls_before = len(runtime.calls)
     second = service.provision(request)
 
+    network = "rosalind-mail-" + first.environment_id.hex + "-net"
     assert first.environment_id == second.environment_id
     assert second.status is MailEnvironmentStatus.READY
-    assert runtime.calls == calls
+    # A ready environment only re-asserts gateway routing; it never re-provisions.
+    assert runtime.calls[calls_before:] == [
+        ("network", network),
+        ("connect-network", "rosalind-jmap-gateway", network),
+    ]
     assert persistence.provisioned == [first.environment_id]
 
 
@@ -312,7 +308,7 @@ def test_provision_failure_marks_environment_failed() -> None:
 
 def test_provision_readiness_timeout_fails() -> None:
     service, registry, _, _ = _service(
-        readiness=FakeReadiness(ready=False), readiness_timeout=1.0
+        runtime=FakeRuntime(healthy=False), readiness_timeout=1.0
     )
 
     with pytest.raises(MailProvisioningError):

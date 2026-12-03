@@ -103,6 +103,32 @@ def test_session_discovery_rewrites_urls_and_strips_headers() -> None:
     assert upstream_request.headers["x-forwarded-proto"] == "https"
 
 
+def test_session_redirect_is_followed_and_rewritten() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/.well-known/jmap":
+            return httpx.Response(307, headers={"location": "/jmap/session"})
+        if request.url.path == "/jmap/session":
+            return httpx.Response(
+                200,
+                json={
+                    "capabilities": {},
+                    "apiUrl": "https://rosalind.test/jmap/",
+                },
+                headers={"content-type": "application/json"},
+            )
+        return httpx.Response(404)
+
+    upstream = UpstreamProxy(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    app = create_app(_settings(), resolver=FakeResolver(), upstream=upstream)
+    with TestClient(app) as client:
+        response = client.get(
+            "/.well-known/jmap", headers={"Authorization": "Bearer good"}
+        )
+
+    assert response.status_code == 200
+    assert response.json()["apiUrl"] == "https://gateway.example/jmap/"
+
+
 def test_missing_token_is_unauthorized() -> None:
     resolver = FakeResolver()
     with _app(resolver=resolver, calls=[]) as client:

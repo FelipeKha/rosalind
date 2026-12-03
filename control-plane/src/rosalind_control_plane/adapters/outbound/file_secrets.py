@@ -20,7 +20,7 @@ class FileSecretStore:
 
     def put(self, reference: str, value: str) -> None:
         path = self._path(reference)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         handle, temporary = tempfile.mkstemp(dir=path.parent)
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as stream:

@@ -14,6 +14,8 @@ from collections.abc import Sequence
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+from sqlalchemy.engine import make_url
+
 from rosalind_control_plane.adapters.outbound.alembic_runner import (
     AlembicRevisionCatalog,
 )
@@ -22,6 +24,9 @@ from rosalind_control_plane.adapters.outbound.control_principals import (
 )
 from rosalind_control_plane.adapters.outbound.environment_catalog import (
     DirectoryEnvironmentCatalog,
+)
+from rosalind_control_plane.adapters.outbound.postgres_admin import (
+    PostgresDatabaseAdmin,
 )
 from rosalind_control_plane.application.manifest_loader import (
     load_manifest_file,
@@ -95,6 +100,16 @@ def _build_parser() -> argparse.ArgumentParser:
         "activate-account", help="reactivate a suspended Rosalind account"
     )
     activate.add_argument("--account", required=True, type=uuid.UUID)
+
+    sub.add_parser(
+        "bootstrap-database", help="create the control-plane database if missing"
+    )
+
+    ensure_account = sub.add_parser(
+        "ensure-account", help="resolve or create an account for (issuer, subject)"
+    )
+    ensure_account.add_argument("--issuer", required=True)
+    ensure_account.add_argument("--subject", required=True)
 
     provision = sub.add_parser(
         "provision-mail", help="provision a user's isolated Stalwart environment"
@@ -176,6 +191,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "activate-account":
         return _set_account_status(args.account, "active")
 
+    if args.command == "bootstrap-database":
+        return _bootstrap_database()
+
+    if args.command == "ensure-account":
+        return _ensure_account(args.issuer, args.subject)
+
     if args.command == "provision-mail":
         return _provision_mail(args)
 
@@ -226,6 +247,33 @@ def _set_account_status(account_id: uuid.UUID, status: str) -> int:
         print(f"invalid account transition: {exc}", file=sys.stderr)
         return 1
     print(f"account {account_id} is now {new_status}")
+    return 0
+
+
+def _bootstrap_database() -> int:
+    database = make_url(settings.control_database_url).database
+    if not database:
+        print("control database URL has no database name", file=sys.stderr)
+        return 1
+    admin = PostgresDatabaseAdmin(settings.database_admin_url)
+    if admin.database_exists(database):
+        print(f"control database {database} already exists")
+        return 0
+    admin.create_database(database)
+    print(f"created control database {database}")
+    return 0
+
+
+def _ensure_account(issuer: str, subject: str) -> int:
+    issuer = issuer.strip()
+    subject = subject.strip()
+    if not issuer or not subject:
+        print("issuer and subject must not be empty", file=sys.stderr)
+        return 1
+    account_id = ControlPrincipalRegistry(
+        settings.control_database_url
+    ).resolve_or_create(issuer, subject)
+    print(account_id)
     return 0
 
 

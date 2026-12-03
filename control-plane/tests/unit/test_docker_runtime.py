@@ -112,11 +112,23 @@ class FakeObject:
         self.removed = True
 
 
+class FakeImages:
+    def __init__(self) -> None:
+        self.pulled: list[str] = []
+
+    def get(self, image: str) -> Any:
+        raise NotFound(f"{image} not found")
+
+    def pull(self, image: str) -> None:
+        self.pulled.append(image)
+
+
 class FakeClient:
     def __init__(self) -> None:
         self.networks = FakeNetworks()
         self.volumes = FakeVolumes()
         self.containers = FakeContainers()
+        self.images = FakeImages()
 
 
 def _spec() -> RuntimeSpec:

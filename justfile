@@ -405,6 +405,10 @@ jmap-gateway-down:
 jmap-gateway-logs:
     cd jmap-gateway && docker compose logs -f jmap-gateway
 
+# Two-user proof of concept: provision Alice + Bob and verify gateway routing
+mail-poc:
+    cd jmap-gateway && uv run python scripts/poc.py
+
 
 # ==============================================================================
 # Database management service (migrations)
@@ -430,6 +434,15 @@ control-plane-check:
 
 control-plane-migrate:
     cd control-plane && just migrate
+
+# Create the control-plane database (if missing) and run its migrations
+control-plane-bootstrap:
+    cd control-plane && uv run python -m rosalind_control_plane bootstrap-database
+    cd control-plane && just migrate
+
+# Resolve or create the account for a validated (issuer, subject)
+control-plane-ensure-account *ARGS:
+    cd control-plane && uv run python -m rosalind_control_plane ensure-account {{ARGS}}
 
 # Bind a validated Keycloak principal to an existing environment:
 #   just control-plane-bind-principal --environment <uuid> --issuer <iss> --subject <sub>
