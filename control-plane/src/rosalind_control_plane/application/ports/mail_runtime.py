@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 __all__ = [
+    "OneShotSpec",
     "ReadinessProbe",
     "RuntimeHandle",
     "RuntimeProvisioner",
@@ -50,6 +51,20 @@ class RuntimeStatus:
     detail: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class OneShotSpec:
+    """A short-lived container (for example the Stalwart provisioning CLI)."""
+
+    image: str
+    command: tuple[str, ...]
+    environment: Mapping[str, str]
+    network_name: str
+    mounts: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    name: str = ""
+    labels: Mapping[str, str] = field(default_factory=dict)
+    timeout_seconds: float = 120.0
+
+
 class RuntimeProvisioner(Protocol):
     def ensure_network(self, network_name: str) -> None:
         """Create the environment's private network if absent."""
@@ -77,6 +92,9 @@ class RuntimeProvisioner(Protocol):
 
     def status(self, runtime_ref: str) -> RuntimeStatus:
         """Return the container's running/health state."""
+
+    def run_oneshot(self, spec: OneShotSpec) -> int:
+        """Run a container to completion and return its exit code."""
 
 
 class ReadinessProbe(Protocol):

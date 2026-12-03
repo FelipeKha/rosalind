@@ -16,6 +16,7 @@ from rosalind_control_plane.application.ports.mail_persistence import (
     MailPersistenceProvisioner,
 )
 from rosalind_control_plane.application.ports.mail_runtime import (
+    OneShotSpec,
     ReadinessProbe,
     RuntimeHandle,
     RuntimeProvisioner,
@@ -33,6 +34,11 @@ from rosalind_control_plane.application.ports.provisioning import (
     MigrationApplier,
 )
 from rosalind_control_plane.application.ports.secrets import SecretStore
+from rosalind_control_plane.application.ports.stalwart import (
+    StalwartConfigurator,
+    StalwartIdentity,
+    StalwartPlan,
+)
 
 __all__ = [
     "BucketAdmin",
@@ -45,6 +51,7 @@ __all__ = [
     "MailPersistenceProvisioner",
     "MigrationApplier",
     "MigrationEnvironment",
+    "OneShotSpec",
     "ProvisioningDetails",
     "ReadinessProbe",
     "ResolvedEnvironment",
@@ -54,4 +61,7 @@ __all__ = [
     "RuntimeSpec",
     "RuntimeStatus",
     "SecretStore",
+    "StalwartConfigurator",
+    "StalwartIdentity",
+    "StalwartPlan",
 ]

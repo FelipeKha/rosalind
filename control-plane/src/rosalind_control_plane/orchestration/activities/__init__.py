@@ -2,8 +2,20 @@
 
 from __future__ import annotations
 
+from rosalind_control_plane.orchestration.activities.mail import (
+    delete_mail_environment,
+    provision_mail_environment,
+    resume_mail_environment,
+    suspend_mail_environment,
+)
 from rosalind_control_plane.orchestration.activities.migrate import (
     migrate_environment,
 )
 
-__all__ = ["migrate_environment"]
+__all__ = [
+    "delete_mail_environment",
+    "migrate_environment",
+    "provision_mail_environment",
+    "resume_mail_environment",
+    "suspend_mail_environment",
+]

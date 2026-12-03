@@ -1,0 +1,347 @@
+from __future__ import annotations
+
+import uuid
+from dataclasses import asdict, replace
+from datetime import datetime
+
+import pytest
+
+from rosalind_control_plane.application.ports.mail_environments import (
+    ProvisioningDetails,
+)
+from rosalind_control_plane.application.ports.mail_persistence import (
+    MailPersistence,
+)
+from rosalind_control_plane.application.ports.mail_runtime import (
+    OneShotSpec,
+    RuntimeHandle,
+    RuntimeSpec,
+    RuntimeStatus,
+)
+from rosalind_control_plane.application.ports.stalwart import (
+    StalwartIdentity,
+    StalwartPlan,
+)
+from rosalind_control_plane.application.services.mail_provisioning import (
+    MailProvisioningError,
+    MailProvisioningRequest,
+    MailProvisioningService,
+)
+from rosalind_control_plane.domain.mail import (
+    MailEnvironment,
+    MailEnvironmentStatus,
+    RuntimeType,
+)
+
+
+class FakeRegistry:
+    def __init__(self) -> None:
+        self.environments: dict[uuid.UUID, MailEnvironment] = {}
+        self.by_operation: dict[str, MailEnvironment] = {}
+
+    def create(
+        self,
+        *,
+        account_id: uuid.UUID,
+        provisioning_operation_id: str,
+        runtime_type: RuntimeType = RuntimeType.DOCKER,
+    ) -> MailEnvironment:
+        existing = self.by_operation.get(provisioning_operation_id)
+        if existing is not None:
+            return self.environments[existing.environment_id]
+        environment = MailEnvironment(
+            environment_id=uuid.uuid4(),
+            account_id=account_id,
+            status=MailEnvironmentStatus.REQUESTED,
+            runtime_type=runtime_type,
+            provisioning_operation_id=provisioning_operation_id,
+        )
+        self.environments[environment.environment_id] = environment
+        self.by_operation[provisioning_operation_id] = environment
+        return environment
+
+    def get(self, environment_id: uuid.UUID) -> MailEnvironment:
+        return self.environments[environment_id]
+
+    def find_live_for_account(self, account_id: uuid.UUID) -> MailEnvironment | None:
+        return next(
+            (
+                environment
+                for environment in self.environments.values()
+                if environment.account_id == account_id
+                and environment.status is not MailEnvironmentStatus.DELETED
+            ),
+            None,
+        )
+
+    def get_by_operation_id(
+        self, provisioning_operation_id: str
+    ) -> MailEnvironment | None:
+        return self.by_operation.get(provisioning_operation_id)
+
+    def update_details(
+        self, environment_id: uuid.UUID, details: ProvisioningDetails
+    ) -> None:
+        self.environments[environment_id] = replace(
+            self.environments[environment_id], **asdict(details)
+        )
+
+    def update_status(
+        self,
+        environment_id: uuid.UUID,
+        status: MailEnvironmentStatus,
+        *,
+        failure_code: str | None = None,
+        failure_message: str | None = None,
+    ) -> None:
+        self.environments[environment_id] = replace(
+            self.environments[environment_id],
+            status=status,
+            failure_code=failure_code,
+            failure_message=failure_message,
+        )
+
+    def record_readiness(
+        self, environment_id: uuid.UUID, *, ok: bool, at: datetime
+    ) -> None:
+        self.environments[environment_id] = replace(
+            self.environments[environment_id],
+            last_readiness_ok=ok,
+            last_readiness_at=at,
+        )
+
+
+class FakePersistence:
+    def __init__(self) -> None:
+        self.provisioned: list[uuid.UUID] = []
+        self.deprovisioned: list[uuid.UUID] = []
+
+    def provision(self, *, environment_id: uuid.UUID) -> MailPersistence:
+        self.provisioned.append(environment_id)
+        return MailPersistence(
+            postgres_cluster_id="mail-cluster",
+            database_name=f"mail_env_{environment_id.hex}",
+            database_secret_ref=f"mail/{environment_id}/db",
+            s3_bucket=f"stalwart-{environment_id.hex}",
+            s3_secret_ref=f"mail/{environment_id}/s3",
+            object_prefix=f"mail/{environment_id}/",
+        )
+
+    def deprovision(
+        self, *, environment_id: uuid.UUID, persistence: MailPersistence
+    ) -> None:
+        self.deprovisioned.append(environment_id)
+
+
+class FakeRuntime:
+    def __init__(self, *, oneshot_exit: int = 0) -> None:
+        self.calls: list[tuple[str, str]] = []
+        self.oneshot_exit = oneshot_exit
+
+    def ensure_network(self, network_name: str) -> None:
+        self.calls.append(("network", network_name))
+
+    def ensure_volume(self, volume_name: str) -> None:
+        self.calls.append(("volume", volume_name))
+
+    def ensure_container(self, spec: RuntimeSpec) -> RuntimeHandle:
+        self.calls.append(("container", spec.container_name))
+        return RuntimeHandle(
+            runtime_ref=f"ref-{spec.container_name}",
+            private_endpoint=f"http://{spec.container_name}:8080",
+        )
+
+    def start(self, runtime_ref: str) -> None:
+        self.calls.append(("start", runtime_ref))
+
+    def stop(self, runtime_ref: str) -> None:
+        self.calls.append(("stop", runtime_ref))
+
+    def remove(self, runtime_ref: str) -> None:
+        self.calls.append(("remove", runtime_ref))
+
+    def remove_network(self, network_name: str) -> None:
+        self.calls.append(("remove-network", network_name))
+
+    def remove_volume(self, volume_name: str) -> None:
+        self.calls.append(("remove-volume", volume_name))
+
+    def status(self, runtime_ref: str) -> RuntimeStatus:
+        return RuntimeStatus(running=True, healthy=True)
+
+    def run_oneshot(self, spec: OneShotSpec) -> int:
+        self.calls.append(("oneshot", spec.name))
+        return self.oneshot_exit
+
+
+class FakeReadiness:
+    def __init__(self, *, ready: bool = True) -> None:
+        self.ready = ready
+
+    def is_ready(self, private_endpoint: str) -> bool:
+        return self.ready
+
+
+class FakeConfigurator:
+    def render(
+        self,
+        *,
+        environment_id: uuid.UUID,
+        persistence: MailPersistence,
+        identity: StalwartIdentity,
+        recovery_endpoint: str,
+    ) -> StalwartPlan:
+        return StalwartPlan(
+            config_path="/tmp/config.json",
+            plan_path="/tmp/plan.ndjson",
+            config_ref=f"config/{environment_id.hex}",
+            container_environment={"A": "1"},
+            recovery_environment={"B": "2"},
+            cli_environment={"C": "3"},
+        )
+
+
+class IncrementingClock:
+    def __init__(self) -> None:
+        self._now = 0.0
+
+    def __call__(self) -> float:
+        self._now += 1.0
+        return self._now
+
+
+def _request() -> MailProvisioningRequest:
+    return MailProvisioningRequest(
+        account_id=uuid.uuid4(),
+        operation_id="provision:account",
+        identity=StalwartIdentity(
+            domain="rosalind.test",
+            username="user-1",
+            issuer_url="https://issuer.example",
+            audience="stalwart-mail",
+        ),
+    )
+
+
+def _service(
+    *,
+    registry: FakeRegistry | None = None,
+    persistence: FakePersistence | None = None,
+    runtime: FakeRuntime | None = None,
+    readiness: FakeReadiness | None = None,
+    readiness_timeout: float = 5.0,
+) -> tuple[MailProvisioningService, FakeRegistry, FakePersistence, FakeRuntime]:
+    registry = registry or FakeRegistry()
+    persistence = persistence or FakePersistence()
+    runtime = runtime or FakeRuntime()
+    service = MailProvisioningService(
+        registry=registry,
+        persistence=persistence,
+        runtime=runtime,
+        readiness=readiness or FakeReadiness(),
+        configurator=FakeConfigurator(),
+        image="stalwart:test",
+        cli_image="cli:test",
+        readiness_timeout_seconds=readiness_timeout,
+        readiness_poll_seconds=0.1,
+        clock=IncrementingClock(),
+        sleep=lambda _: None,
+    )
+    return service, registry, persistence, runtime
+
+
+def test_provision_happy_path_reaches_ready() -> None:
+    service, registry, persistence, runtime = _service()
+    request = _request()
+
+    environment = service.provision(request)
+
+    assert environment.status is MailEnvironmentStatus.READY
+    assert environment.runtime_ref == "ref-rosalind-mail-" + (
+        environment.environment_id.hex
+    )
+    assert environment.private_endpoint is not None
+    assert environment.database_name == f"mail_env_{environment.environment_id.hex}"
+    assert environment.s3_bucket == f"stalwart-{environment.environment_id.hex}"
+    assert environment.last_readiness_ok is True
+    assert persistence.provisioned == [environment.environment_id]
+    assert (
+        "oneshot",
+        "rosalind-mail-" + environment.environment_id.hex + "-provision",
+    ) in runtime.calls
+    assert (
+        "start",
+        "ref-rosalind-mail-" + environment.environment_id.hex,
+    ) in runtime.calls
+
+
+def test_provision_retry_is_idempotent_once_ready() -> None:
+    service, _, persistence, runtime = _service()
+    request = _request()
+
+    first = service.provision(request)
+    calls = list(runtime.calls)
+    second = service.provision(request)
+
+    assert first.environment_id == second.environment_id
+    assert second.status is MailEnvironmentStatus.READY
+    assert runtime.calls == calls
+    assert persistence.provisioned == [first.environment_id]
+
+
+def test_provision_failure_marks_environment_failed() -> None:
+    service, registry, _, _ = _service(runtime=FakeRuntime(oneshot_exit=1))
+
+    with pytest.raises(MailProvisioningError):
+        service.provision(_request())
+
+    environment = next(iter(registry.environments.values()))
+    assert environment.status is MailEnvironmentStatus.FAILED
+    assert environment.failure_code == "MailProvisioningError"
+    assert environment.last_readiness_ok is False
+
+
+def test_provision_readiness_timeout_fails() -> None:
+    service, registry, _, _ = _service(
+        readiness=FakeReadiness(ready=False), readiness_timeout=1.0
+    )
+
+    with pytest.raises(MailProvisioningError):
+        service.provision(_request())
+
+    environment = next(iter(registry.environments.values()))
+    assert environment.status is MailEnvironmentStatus.FAILED
+
+
+def test_suspend_and_resume() -> None:
+    service, _, _, runtime = _service()
+    environment = service.provision(_request())
+
+    suspended = service.suspend(environment.environment_id)
+    assert suspended.status is MailEnvironmentStatus.SUSPENDED
+    assert ("stop", environment.runtime_ref or "") in runtime.calls
+
+    resumed = service.resume(environment.environment_id)
+    assert resumed.status is MailEnvironmentStatus.READY
+
+
+def test_delete_without_purge_keeps_data() -> None:
+    service, _, persistence, runtime = _service()
+    environment = service.provision(_request())
+
+    deleted = service.delete(environment.environment_id)
+
+    assert deleted.status is MailEnvironmentStatus.DELETED
+    assert persistence.deprovisioned == []
+    assert not any(call[0] == "remove-volume" for call in runtime.calls)
+
+
+def test_delete_with_purge_removes_data() -> None:
+    service, _, persistence, runtime = _service()
+    environment = service.provision(_request())
+
+    deleted = service.delete(environment.environment_id, purge_data=True)
+
+    assert deleted.status is MailEnvironmentStatus.DELETED
+    assert persistence.deprovisioned == [environment.environment_id]
+    assert any(call[0] == "remove-volume" for call in runtime.calls)

@@ -48,3 +48,28 @@ class ReleaseOutcome:
     release_id: str
     status: str
     environments: tuple[EnvironmentMigrationOutcome, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MailProvisionInput:
+    account_id: uuid.UUID
+    operation_id: str
+    domain: str
+    username: str
+    issuer_url: str
+    audience: str
+    claim_username: str = "sub"
+
+
+@dataclass(frozen=True, slots=True)
+class MailLifecycleInput:
+    environment_id: uuid.UUID
+    purge_data: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class MailEnvironmentOutcome:
+    environment_id: uuid.UUID | None
+    status: str
+    error_code: str | None = None
+    error_message: str | None = None

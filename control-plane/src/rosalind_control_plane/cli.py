@@ -26,9 +26,15 @@ from rosalind_control_plane.adapters.outbound.environment_catalog import (
 from rosalind_control_plane.application.manifest_loader import (
     load_manifest_file,
 )
+from rosalind_control_plane.application.ports.stalwart import StalwartIdentity
 from rosalind_control_plane.application.services.account_lifecycle import (
     AccountLifecycleError,
     AccountLifecycleService,
+)
+from rosalind_control_plane.application.services.mail_provisioning import (
+    MailProvisioningError,
+    MailProvisioningRequest,
+    MailProvisioningService,
 )
 from rosalind_control_plane.application.services.manifest_validation import (
     validate_manifest,
@@ -37,6 +43,7 @@ from rosalind_control_plane.application.services.principal_binding import (
     PrincipalBindingError,
     PrincipalBindingService,
 )
+from rosalind_control_plane.composition import build_mail_provisioning_service
 from rosalind_control_plane.config import settings
 from rosalind_control_plane.domain.manifest import ManifestError
 
@@ -88,6 +95,33 @@ def _build_parser() -> argparse.ArgumentParser:
         "activate-account", help="reactivate a suspended Rosalind account"
     )
     activate.add_argument("--account", required=True, type=uuid.UUID)
+
+    provision = sub.add_parser(
+        "provision-mail", help="provision a user's isolated Stalwart environment"
+    )
+    provision.add_argument("--account", required=True, type=uuid.UUID)
+    provision.add_argument("--operation", required=True)
+    provision.add_argument("--domain", required=True)
+    provision.add_argument("--username", required=True)
+    provision.add_argument("--issuer", required=True)
+    provision.add_argument("--audience", default="stalwart-mail")
+    provision.add_argument("--claim-username", default="sub")
+
+    suspend_mail = sub.add_parser(
+        "suspend-mail", help="stop a mail environment and make it unroutable"
+    )
+    suspend_mail.add_argument("--environment", required=True, type=uuid.UUID)
+
+    resume_mail = sub.add_parser(
+        "resume-mail", help="restart a suspended mail environment"
+    )
+    resume_mail.add_argument("--environment", required=True, type=uuid.UUID)
+
+    delete_mail = sub.add_parser(
+        "delete-mail", help="delete a mail environment (data retained by default)"
+    )
+    delete_mail.add_argument("--environment", required=True, type=uuid.UUID)
+    delete_mail.add_argument("--purge", action="store_true")
 
     return parser
 
@@ -142,6 +176,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "activate-account":
         return _set_account_status(args.account, "active")
 
+    if args.command == "provision-mail":
+        return _provision_mail(args)
+
+    if args.command == "suspend-mail":
+        return _mail_lifecycle(args.environment, "suspend")
+
+    if args.command == "resume-mail":
+        return _mail_lifecycle(args.environment, "resume")
+
+    if args.command == "delete-mail":
+        return _mail_lifecycle(args.environment, "delete", purge=args.purge)
+
     if args.command is None:
         parser.print_help()
         return 0
@@ -180,6 +226,52 @@ def _set_account_status(account_id: uuid.UUID, status: str) -> int:
         print(f"invalid account transition: {exc}", file=sys.stderr)
         return 1
     print(f"account {account_id} is now {new_status}")
+    return 0
+
+
+def _provision_mail(args: argparse.Namespace) -> int:
+    service: MailProvisioningService = build_mail_provisioning_service()
+    try:
+        environment = service.provision(
+            MailProvisioningRequest(
+                account_id=args.account,
+                operation_id=args.operation,
+                identity=StalwartIdentity(
+                    domain=args.domain,
+                    username=args.username,
+                    issuer_url=args.issuer,
+                    audience=args.audience,
+                    claim_username=args.claim_username,
+                ),
+            )
+        )
+    except MailProvisioningError as exc:
+        print(f"mail provisioning failed: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"mail environment {environment.environment_id} is {environment.status.value} "
+        f"at {environment.private_endpoint}"
+    )
+    return 0
+
+
+def _mail_lifecycle(
+    environment_id: uuid.UUID, action: str, *, purge: bool = False
+) -> int:
+    service: MailProvisioningService = build_mail_provisioning_service()
+    try:
+        if action == "suspend":
+            environment = service.suspend(environment_id)
+        elif action == "resume":
+            environment = service.resume(environment_id)
+        else:
+            environment = service.delete(environment_id, purge_data=purge)
+    except MailProvisioningError as exc:
+        print(f"mail environment {action} failed: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"mail environment {environment.environment_id} is {environment.status.value}"
+    )
     return 0
 
 

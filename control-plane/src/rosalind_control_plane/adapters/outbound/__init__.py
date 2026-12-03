@@ -47,6 +47,9 @@ from rosalind_control_plane.adapters.outbound.schema_preflight import (
     ensure_service_schema,
     verify_revision,
 )
+from rosalind_control_plane.adapters.outbound.stalwart_plan import (
+    StalwartPlanRenderer,
+)
 
 __all__ = [
     "AdvisoryLock",
@@ -66,6 +69,7 @@ __all__ = [
     "PostgresS3MailPersistenceProvisioner",
     "S3BucketAdmin",
     "SchemaValidationError",
+    "StalwartPlanRenderer",
     "acquire_migration_lock",
     "ensure_service_schema",
     "migration_lock_key",

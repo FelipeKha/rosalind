@@ -10,10 +10,20 @@ from temporalio.worker import Worker
 
 from rosalind_control_plane.config import settings
 from rosalind_control_plane.logging import configure_logging
-from rosalind_control_plane.orchestration.activities import migrate_environment
+from rosalind_control_plane.orchestration.activities import (
+    delete_mail_environment,
+    migrate_environment,
+    provision_mail_environment,
+    resume_mail_environment,
+    suspend_mail_environment,
+)
 from rosalind_control_plane.orchestration.workflows import (
     DatabaseMigrationWorkflow,
+    DeleteMailEnvironmentWorkflow,
     MigrationReleaseWorkflow,
+    ProvisionMailEnvironmentWorkflow,
+    ResumeMailEnvironmentWorkflow,
+    SuspendMailEnvironmentWorkflow,
 )
 
 logger = logging.getLogger("rosalind.control_plane.worker")
@@ -27,8 +37,21 @@ async def run_worker() -> None:
     worker = Worker(
         client,
         task_queue=settings.temporal_task_queue,
-        workflows=[MigrationReleaseWorkflow, DatabaseMigrationWorkflow],
-        activities=[migrate_environment],
+        workflows=[
+            MigrationReleaseWorkflow,
+            DatabaseMigrationWorkflow,
+            ProvisionMailEnvironmentWorkflow,
+            SuspendMailEnvironmentWorkflow,
+            ResumeMailEnvironmentWorkflow,
+            DeleteMailEnvironmentWorkflow,
+        ],
+        activities=[
+            migrate_environment,
+            provision_mail_environment,
+            suspend_mail_environment,
+            resume_mail_environment,
+            delete_mail_environment,
+        ],
     )
     logger.info(
         "worker_started",

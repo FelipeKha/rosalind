@@ -14,6 +14,7 @@ import docker
 from docker.errors import NotFound
 
 from rosalind_control_plane.application.ports.mail_runtime import (
+    OneShotSpec,
     RuntimeHandle,
     RuntimeSpec,
     RuntimeStatus,
@@ -130,6 +131,28 @@ class DockerRuntimeProvisioner:
             healthy=healthy,
             detail=health_status or state.get("Status"),
         )
+
+    def run_oneshot(self, spec: OneShotSpec) -> int:
+        if spec.name:
+            try:
+                self._client.containers.get(spec.name).remove(force=True)
+            except NotFound:
+                pass
+        container = self._client.containers.run(
+            image=spec.image,
+            command=list(spec.command),
+            environment=dict(spec.environment),
+            network=spec.network_name,
+            volumes={host: dict(config) for host, config in spec.mounts.items()},
+            name=spec.name or None,
+            labels={_MANAGED_LABEL: "true", **dict(spec.labels)},
+            detach=True,
+        )
+        try:
+            result = container.wait(timeout=spec.timeout_seconds)
+        finally:
+            container.remove(force=True)
+        return int(result.get("StatusCode", 1))
 
     def _get(self, runtime_ref: str) -> Any | None:
         try:

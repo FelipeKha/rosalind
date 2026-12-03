@@ -44,5 +44,29 @@ class Settings(BaseSettings):
     temporal_namespace: str = "default"
     temporal_task_queue: str = "migrations"
 
+    # Mail environments: one Stalwart pod per user, backed by a dedicated
+    # PostgreSQL database and S3 bucket. The control plane stores references,
+    # never credential values.
+    mail_image: str = "stalwartlabs/stalwart:v1.2.2"
+    mail_cli_image: str = "stalwartlabs/cli:2.0.1"
+    mail_container_prefix: str = "rosalind-mail"
+    mail_config_root: str = "/var/lib/rosalind/mail/config"
+    secret_root: str = "/var/lib/rosalind/secrets"
+    mail_database_admin_url: str = (
+        "postgresql+psycopg://rosalind_mail:rosalind_mail@localhost:5433/postgres"
+    )
+    mail_postgres_cluster_id: str = "mail-local"
+    mail_postgres_host: str = "mail-db"
+    mail_postgres_port: int = 5432
+    mail_s3_endpoint: str = "http://mail-s3:8333"
+    mail_s3_access_key: str = "rosalind_mail"
+    mail_s3_secret_key: str = "rosalind_mail"
+    mail_s3_region: str = "us-east-1"
+    mail_readiness_timeout_seconds: float = 60.0
+    mail_readiness_poll_seconds: float = 1.0
+    mail_oneshot_timeout_seconds: float = 120.0
+    mail_memory_limit: str | None = None
+    mail_nano_cpus: int | None = None
+
 
 settings = Settings()
