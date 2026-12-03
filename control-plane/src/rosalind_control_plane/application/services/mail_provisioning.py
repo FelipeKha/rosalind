@@ -77,6 +77,7 @@ class MailProvisioningService:
         image: str,
         cli_image: str,
         container_prefix: str = "rosalind-mail",
+        gateway_container: str = "rosalind-jmap-gateway",
         memory_limit: str | None = None,
         nano_cpus: int | None = None,
         readiness_timeout_seconds: float = 60.0,
@@ -93,6 +94,7 @@ class MailProvisioningService:
         self._image = image
         self._cli_image = cli_image
         self._prefix = container_prefix
+        self._gateway_container = gateway_container
         self._memory_limit = memory_limit
         self._nano_cpus = nano_cpus
         self._readiness_timeout = readiness_timeout_seconds
@@ -121,6 +123,7 @@ class MailProvisioningService:
         }
         try:
             self._runtime.ensure_network(names.network)
+            self._runtime.connect_network(self._gateway_container, names.network)
             self._runtime.ensure_volume(names.volume)
             persistence = self._persistence.provision(
                 environment_id=environment.environment_id

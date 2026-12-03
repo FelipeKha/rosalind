@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     mail_image: str = "stalwartlabs/stalwart:v1.2.2"
     mail_cli_image: str = "stalwartlabs/cli:2.0.1"
     mail_container_prefix: str = "rosalind-mail"
+    mail_gateway_container: str = "rosalind-jmap-gateway"
     mail_config_root: str = "/var/lib/rosalind/mail/config"
     secret_root: str = "/var/lib/rosalind/secrets"
     mail_database_admin_url: str = (

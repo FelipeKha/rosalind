@@ -395,6 +395,16 @@ jmap-gateway-check:
 jmap-gateway-serve:
     cd jmap-gateway && just serve
 
+# Run the gateway in Docker (must be running for per-user mail environments)
+jmap-gateway-up:
+    cd jmap-gateway && docker compose up -d --build
+
+jmap-gateway-down:
+    cd jmap-gateway && docker compose down
+
+jmap-gateway-logs:
+    cd jmap-gateway && docker compose logs -f jmap-gateway
+
 
 # ==============================================================================
 # Database management service (migrations)
@@ -511,6 +521,7 @@ shfmt:
 
 docker-lint:
     hadolint backend/Dockerfile
+    hadolint jmap-gateway/Dockerfile
 
 docker-scan:
     docker build --pull -t rosalind backend

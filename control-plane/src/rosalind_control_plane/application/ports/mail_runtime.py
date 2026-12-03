@@ -69,6 +69,9 @@ class RuntimeProvisioner(Protocol):
     def ensure_network(self, network_name: str) -> None:
         """Create the environment's private network if absent."""
 
+    def connect_network(self, container_ref: str, network_name: str) -> None:
+        """Attach an existing container (the gateway) to an environment network."""
+
     def ensure_volume(self, volume_name: str) -> None:
         """Create the environment's data volume if absent."""
 

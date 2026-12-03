@@ -135,11 +135,14 @@ class FakePersistence:
 
 class FakeRuntime:
     def __init__(self, *, oneshot_exit: int = 0) -> None:
-        self.calls: list[tuple[str, str]] = []
+        self.calls: list[tuple[str, ...]] = []
         self.oneshot_exit = oneshot_exit
 
     def ensure_network(self, network_name: str) -> None:
         self.calls.append(("network", network_name))
+
+    def connect_network(self, container_ref: str, network_name: str) -> None:
+        self.calls.append(("connect-network", container_ref, network_name))
 
     def ensure_volume(self, volume_name: str) -> None:
         self.calls.append(("volume", volume_name))
@@ -242,6 +245,7 @@ def _service(
         configurator=FakeConfigurator(),
         image="stalwart:test",
         cli_image="cli:test",
+        gateway_container="rosalind-jmap-gateway",
         readiness_timeout_seconds=readiness_timeout,
         readiness_poll_seconds=0.1,
         clock=IncrementingClock(),
@@ -265,6 +269,11 @@ def test_provision_happy_path_reaches_ready() -> None:
     assert environment.s3_bucket == f"stalwart-{environment.environment_id.hex}"
     assert environment.last_readiness_ok is True
     assert persistence.provisioned == [environment.environment_id]
+    assert (
+        "connect-network",
+        "rosalind-jmap-gateway",
+        "rosalind-mail-" + environment.environment_id.hex + "-net",
+    ) in runtime.calls
     assert (
         "oneshot",
         "rosalind-mail-" + environment.environment_id.hex + "-provision",
@@ -311,6 +320,47 @@ def test_provision_readiness_timeout_fails() -> None:
 
     environment = next(iter(registry.environments.values()))
     assert environment.status is MailEnvironmentStatus.FAILED
+
+
+def test_two_accounts_get_distinct_environments() -> None:
+    service, registry, persistence, runtime = _service()
+
+    first = service.provision(
+        MailProvisioningRequest(
+            account_id=uuid.uuid4(),
+            operation_id="provision:a",
+            identity=StalwartIdentity(
+                domain="rosalind.test",
+                username="user-a",
+                issuer_url="https://issuer.example",
+                audience="stalwart-mail",
+            ),
+        )
+    )
+    second = service.provision(
+        MailProvisioningRequest(
+            account_id=uuid.uuid4(),
+            operation_id="provision:b",
+            identity=StalwartIdentity(
+                domain="rosalind.test",
+                username="user-b",
+                issuer_url="https://issuer.example",
+                audience="stalwart-mail",
+            ),
+        )
+    )
+
+    assert first.environment_id != second.environment_id
+    assert first.database_name != second.database_name
+    assert first.s3_bucket != second.s3_bucket
+    assert first.runtime_ref != second.runtime_ref
+    assert first.private_endpoint != second.private_endpoint
+    assert persistence.provisioned == [first.environment_id, second.environment_id]
+    isolated_networks = {
+        call[2] for call in runtime.calls if call[0] == "connect-network"
+    }
+    assert len(isolated_networks) == 2
+    assert len(registry.environments) == 2
 
 
 def test_suspend_and_resume() -> None:

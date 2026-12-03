@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 import docker
-from docker.errors import NotFound
+from docker.errors import APIError, NotFound
 
 from rosalind_control_plane.application.ports.mail_runtime import (
     OneShotSpec,
@@ -50,6 +50,21 @@ class DockerRuntimeProvisioner:
             self._client.volumes.create(
                 name=volume_name, labels={_MANAGED_LABEL: "true"}
             )
+
+    def connect_network(self, container_ref: str, network_name: str) -> None:
+        network = self._client.networks.get(network_name)
+        container = self._get(container_ref)
+        if container is None:
+            raise NotFound(f"container {container_ref} not found")
+        attached = (network.attrs or {}).get("Containers") or {}
+        if container.id in attached:
+            return
+        try:
+            network.connect(container)
+        except APIError as exc:
+            if "already exists" in str(exc).lower():
+                return
+            raise
 
     def ensure_container(self, spec: RuntimeSpec) -> RuntimeHandle:
         try:

@@ -70,6 +70,7 @@ def build_mail_provisioning_service(
         image=config.mail_image,
         cli_image=config.mail_cli_image,
         container_prefix=config.mail_container_prefix,
+        gateway_container=config.mail_gateway_container,
         memory_limit=config.mail_memory_limit,
         nano_cpus=config.mail_nano_cpus,
         readiness_timeout_seconds=config.mail_readiness_timeout_seconds,

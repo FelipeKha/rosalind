@@ -184,3 +184,57 @@ def test_cross_tenant_headers_do_not_influence_routing() -> None:
     assert resolver.tokens == ["good"]
     assert calls[0].url.host == "private"
     assert "x-tenant" not in calls[0].headers
+
+
+class MappingResolver:
+    def __init__(self) -> None:
+        self.routes = {
+            "token-a": Route(
+                account_id=uuid.uuid4(),
+                environment_id=uuid.uuid4(),
+                endpoint="http://private-a:8080",
+            ),
+            "token-b": Route(
+                account_id=uuid.uuid4(),
+                environment_id=uuid.uuid4(),
+                endpoint="http://private-b:8080",
+            ),
+        }
+
+    def resolve(self, token: str | None) -> Route:
+        try:
+            return self.routes[token or ""]
+        except KeyError as exc:
+            raise InvalidTokenError("unknown token") from exc
+
+
+def test_tokens_route_to_isolated_environments() -> None:
+    seen: list[tuple[str | None, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.headers.get("authorization"), request.url.host))
+        return httpx.Response(
+            200,
+            json={
+                "capabilities": {},
+                "apiUrl": f"http://{request.url.host}:8080/jmap/",
+            },
+            headers={"content-type": "application/json"},
+        )
+
+    upstream = UpstreamProxy(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    app = create_app(_settings(), resolver=MappingResolver(), upstream=upstream)
+    with TestClient(app) as client:
+        first = client.get(
+            "/.well-known/jmap", headers={"Authorization": "Bearer token-a"}
+        )
+        second = client.get(
+            "/.well-known/jmap", headers={"Authorization": "Bearer token-b"}
+        )
+
+    assert first.json()["apiUrl"] == "https://gateway.example/jmap/"
+    assert second.json()["apiUrl"] == "https://gateway.example/jmap/"
+    assert seen == [
+        ("Bearer token-a", "private-a"),
+        ("Bearer token-b", "private-b"),
+    ]
