@@ -1,7 +1,13 @@
 # Local Email Server Architecture — Version 1
 
+> **Status: Superseded (historical).** The static Alice/Bob stack described here
+> has been replaced by the control-plane-managed per-user architecture: shared
+> mail PostgreSQL/S3 infrastructure, one JMAP gateway, one Bulwark deployment,
+> and one isolated Stalwart pod per user. See
+> `docs/rosalind-docker-mvp-implementation-plan.md` and `jmap-gateway/`.
+
 **Environment:** MacBook Pro M2 · macOS · Docker Compose  
-**Status:** Implemented baseline for local development
+**Status:** Superseded by the control-plane-managed per-user mail architecture
 
 ## Decisions
 

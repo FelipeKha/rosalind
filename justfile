@@ -43,60 +43,31 @@ dev-mcp:
 
 
 # ==============================================================================
-# Local email server + Bulwark
+# Mail environments + Bulwark
 # ==============================================================================
 
-# Start the mail stack (provisions accounts on first run)
+# Start the shared mail infrastructure (PostgreSQL + S3)
 mail-up:
-    cd email-server && just up
+    docker compose up -d mail-postgres mail-seaweedfs
 
-# Stop the mail stack (keeps volumes)
+# Stop the mail infrastructure (keeps volumes)
 mail-down:
-    cd email-server && just down
+    docker compose stop mail-postgres mail-seaweedfs
 
-# Force (re)provisioning of Stalwart domains, accounts and listeners
-mail-init:
-    cd email-server && just init
+# Show running per-user Stalwart environments
+mail-ps:
+    docker ps --filter name=rosalind-mail-
 
-mail-logs:
-    cd email-server && just logs
-
+# Two-user proof of concept: provision Alice + Bob and verify gateway routing
 mail-smoke:
-    cd email-server && just smoke
+    just mail-poc
 
-# Prove Stalwart accepts Keycloak tokens over IMAP/SMTP XOAUTH2
-mail-oauth-smoke:
-    cd email-server && just oauth-smoke
-
-# Enable Keycloak as the Stalwart authentication directory
-mail-enable-oidc:
-    cd email-server && just enable-oidc
-
-# Enable browser-facing JMAP CORS for Bulwark
-mail-enable-bulwark:
-    cd email-server && just enable-bulwark
-
-# Generate the dev TLS certificate required for XOAUTH2
-mail-certs:
-    cd email-server && just certs
-
-# Provision the read-only JMAP credential used by source-integration.
-# Run this before enabling OIDC if re-provisioning an existing stack.
-mail-integration-credential *ARGS:
-    cd email-server && just integration-credential {{ARGS}}
-
-# Delete all local email data (irreversible)
-mail-reset:
-    cd email-server && just reset
-
-mail-check:
-    cd email-server && just check
-
-# Start Keycloak, the mail stack, then Bulwark
+# Start Keycloak, control-plane database, gateway, then Bulwark
 mail-dev:
     docker compose up -d
     ./keycloak/scripts/bootstrap-dev.sh
-    cd email-server && just up
+    just control-plane-bootstrap
+    just jmap-gateway-up
     cd bulwark && just up
 
 bulwark-up:
@@ -172,7 +143,8 @@ source-integration-test:
 source-integration-check:
     cd source-integration && just check
 
-# Read-only JMAP probe against the local Stalwart stack
+# Read-only JMAP probe. Requires ROSALIND_SI_JMAP_BASE_URL/USERNAME/PASSWORD to
+# point at a provisioned mail environment (there is no default local stack).
 source-integration-jmap-probe:
     cd source-integration && just jmap-probe
 
@@ -569,7 +541,6 @@ check:
     just rag-check
     just cli-format
     just cli-check
-    just mail-check
     just bulwark-check
     just shellcheck
     just shfmt
@@ -589,7 +560,6 @@ ci:
     just retrieval-check
     just rag-check
     just cli-check
-    just mail-check
     just bulwark-check
     just e2e-test
     just shellcheck

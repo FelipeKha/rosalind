@@ -7,9 +7,8 @@ set dotenv-load := true
 default:
     @just --list
 
-# Start Bulwark (requires the gateway and control plane)
+# Start Bulwark (requires the JMAP gateway to be running)
 up:
-    @docker network inspect rosalind-mail >/dev/null 2>&1 || (echo "Start the mail gateway/network first" >&2; exit 1)
     @test -f .env || (echo "Run 'just keycloak-bootstrap' from the repository root first" >&2; exit 1)
     @grep -q '^BULWARK_OAUTH_CLIENT_SECRET=..*' .env || (echo "Run 'just keycloak-bootstrap' to write Bulwark secrets" >&2; exit 1)
     docker compose up -d
@@ -26,7 +25,7 @@ ps:
 logs:
     docker compose logs -f bulwark
 
-# Verify Bulwark health and both SSO routes
+# Verify Bulwark health, the JMAP gateway, and the SSO route
 smoke:
     python3 scripts/smoke.py
 

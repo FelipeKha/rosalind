@@ -29,31 +29,25 @@ This starts:
 | PostgreSQL | `localhost:5432`    |
 | SeaweedFS  | `localhost:8333` (S3 API) |
 
-## Local email server (development)
+## Local mail environments (development)
 
-A separate, self-contained Stalwart + Bulwark stack lives in
-[`email-server/`](email-server/) and [`bulwark/`](bulwark/). It owns its own
-PostgreSQL and SeaweedFS services and does not touch the main Rosalind
-PostgreSQL or SeaweedFS volumes.
+Mail is control-plane managed: shared PostgreSQL/S3 infrastructure, one JMAP
+gateway, one Bulwark deployment, and one isolated Stalwart pod per user.
 
 ```bash
-just mail-up            # provisions on first run, then starts Alice and Bob
-just bulwark-up         # starts the webmail UI
-just mail-smoke         # sends self and cross-profile test messages
-just bulwark-smoke      # verifies JMAP and both SSO routes
+just up                       # Postgres, SeaweedFS, Keycloak, mail Postgres/S3
+just keycloak-bootstrap       # seed Alice/Bob + Bulwark OAuth/session secrets
+just control-plane-bootstrap  # create the control database and migrate it
+just jmap-gateway-up          # build and start the shared gateway
+just mail-poc                 # provision Alice + Bob and verify routing
+just bulwark-up               # start the webmail UI
 ```
 
-Open <http://localhost:8081>, choose Alice or Bob, and sign in through Keycloak
-(or with the local password):
-
-| Profile | Login | Password (local default) |
-|---|---|---|
-| Alice | `alice@alice.rosalind.test` | `alice-dev-password` |
-| Bob | `bob@bob.rosalind.test` | `bob-dev-password` |
-
-Each profile has its own Stalwart instance, PostgreSQL database and SeaweedFS
-bucket. See [`email-server/README.md`](email-server/README.md) and
-[`bulwark/README.md`](bulwark/README.md) before changing the stack.
+Open <http://localhost:8081> and sign in through Keycloak. See
+[`jmap-gateway/`](jmap-gateway/) for the gateway and
+[`docs/rosalind-docker-mvp-implementation-plan.md`](docs/rosalind-docker-mvp-implementation-plan.md)
+for the architecture. The legacy static Alice/Bob stack (`email-server/`) has
+been retired.
 
 ## Run the backend
 

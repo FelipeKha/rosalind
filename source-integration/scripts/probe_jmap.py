@@ -17,6 +17,13 @@ from rosalind_source_integration.config import settings
 
 
 async def main() -> int:
+    if not settings.jmap_base_url:
+        print(
+            "ROSALIND_SI_JMAP_BASE_URL is not set; point the probe at a "
+            "provisioned mail environment or a dev fixture.",
+            file=sys.stderr,
+        )
+        return 2
     async with JmapClient(
         base_url=settings.jmap_base_url,
         username=settings.jmap_username,

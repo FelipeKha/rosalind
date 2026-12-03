@@ -35,8 +35,6 @@ services:
       NO_THIRD_PARTY_TRAFFIC: "true"
     volumes:
       - bulwark_data:/app/data
-    networks:
-      - mail
     healthcheck:
       test:
         [
@@ -51,11 +49,6 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
-
-networks:
-  mail:
-    external: true
-    name: rosalind-mail
 
 volumes:
   bulwark_data:
