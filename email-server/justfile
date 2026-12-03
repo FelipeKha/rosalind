@@ -23,6 +23,10 @@ init:
 enable-oidc:
     ./scripts/enable-oidc.sh
 
+# Enable browser-facing JMAP CORS for Bulwark
+enable-bulwark:
+    ./scripts/enable-bulwark.sh
+
 # Generate the local dev TLS certificate used for XOAUTH2
 certs:
     ./scripts/generate-dev-certs.sh
@@ -62,4 +66,4 @@ config:
 check: config
     shellcheck scripts/*.sh
     shfmt -d scripts/*.sh
-    python3 -m py_compile scripts/render-plans.py scripts/smoke.py scripts/provision-integration-credential.py scripts/stalwart-oidc.py scripts/stalwart-tls.py scripts/oauth-mail-smoke.py
+    python3 -m py_compile scripts/render-plans.py scripts/smoke.py scripts/provision-integration-credential.py scripts/stalwart-oidc.py scripts/stalwart-tls.py scripts/oauth-mail-smoke.py scripts/enable-bulwark.py

@@ -56,6 +56,7 @@ docker compose --profile recovery stop mail-alice-recovery mail-bob-recovery
 
 mkdir -p .state
 date -u +"%Y-%m-%dT%H:%M:%SZ" >.state/provisioned
+date -u +"%Y-%m-%dT%H:%M:%SZ" >.state/bulwark-cors
 
 echo "Starting mail servers..."
 docker compose up -d mail-alice mail-bob

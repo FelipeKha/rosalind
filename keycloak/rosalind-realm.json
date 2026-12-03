@@ -121,8 +121,8 @@
       "serviceAccountsEnabled": false
     },
     {
-      "clientId": "roundcube-webmail",
-      "name": "Roundcube Webmail",
+      "clientId": "bulwark-webmail",
+      "name": "Bulwark Webmail",
       "enabled": true,
       "publicClient": false,
       "standardFlowEnabled": true,
@@ -132,16 +132,12 @@
         "pkce.code.challenge.method": "S256"
       },
       "redirectUris": [
-        "http://localhost:8081/index.php/login/oauth",
-        "http://127.0.0.1:8081/index.php/login/oauth",
-        "http://localhost:8082/index.php/login/oauth",
-        "http://127.0.0.1:8082/index.php/login/oauth"
+        "http://localhost:8081/*",
+        "http://127.0.0.1:8081/*"
       ],
       "webOrigins": [
         "http://localhost:8081",
-        "http://127.0.0.1:8081",
-        "http://localhost:8082",
-        "http://127.0.0.1:8082"
+        "http://127.0.0.1:8081"
       ],
       "defaultClientScopes": [
         "basic",

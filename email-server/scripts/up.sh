@@ -20,9 +20,15 @@ docker network inspect rosalind-mail >/dev/null 2>&1 ||
 if [[ ! -f .state/provisioned ]]; then
 	echo "First run: provisioning Stalwart accounts..."
 	./scripts/provision.sh
-elif [[ "${MAIL_OIDC_ENABLED:-true}" == "true" && ! -f .state/oidc-enabled ]]; then
-	echo "Enabling Keycloak OIDC for existing mail data..."
-	./scripts/enable-oidc.sh
+else
+	if [[ "${MAIL_OIDC_ENABLED:-true}" == "true" && ! -f .state/oidc-enabled ]]; then
+		echo "Enabling Keycloak OIDC for existing mail data..."
+		./scripts/enable-oidc.sh
+	fi
+	if [[ ! -f .state/bulwark-cors ]]; then
+		echo "Enabling browser JMAP CORS for Bulwark..."
+		./scripts/enable-bulwark.sh
+	fi
 fi
 
 echo "Starting mail servers..."

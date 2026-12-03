@@ -11,12 +11,11 @@
 - **Each profile owns its authoritative mail data.** Profile A uses
   `stalwart_alice` in PostgreSQL and the `stalwart-alice` SeaweedFS bucket;
   profile B uses `stalwart_bob` and `stalwart-bob`.
-- **One Roundcube login.** Roundcube's built-in `virtuser_query` plugin maps a
-  full email login to the correct Stalwart instance. Roundcube's PostgreSQL
-  database stores only UI state, not mailbox contents.
-- **Self-contained sub-projects.** `email-server/` and `roundcube/` own their
-  PostgreSQL/SeaweedFS services and share only the external `rosalind-mail`
-  Docker network.
+- **One Bulwark instance.** Bulwark exposes both Stalwart instances as JMAP
+  server entries behind one login page. It keeps no mailbox data; its own data
+  volume stores only settings, sessions and admin state.
+- **Self-contained sub-projects.** `email-server/` and `bulwark/` own their
+  services and share only the external `rosalind-mail` Docker network.
 - **External mail is postponed.** Inbound/outbound internet mail and public TLS
   are deliberately out of scope for v1.
 
@@ -45,15 +44,17 @@ flowchart TB
             B --> B_B
         end
 
-        subgraph RC["roundcube sub-project"]
-            RCDB[("Roundcube PostgreSQL<br/>UI state + login → host map")]
-            RCUI["Roundcube<br/>one login page"]
-            RCUI --> RCDB
+        subgraph BW["bulwark sub-project"]
+            BWDATA[("Bulwark data volume<br/>settings + sessions")]
+            BWUI["Bulwark<br/>one login page, two servers"]
+            BWUI --> BWDATA
         end
 
-        USER["Web browser"] -->|"HTTP · localhost:8081"| RCUI
-        RCUI -->|"IMAP · SMTP"| A
-        RCUI -->|"IMAP · SMTP"| B
+        USER["Web browser"] -->|"HTTP · localhost:8081"| BWUI
+        BWUI -->|"JMAP · mail-alice:8080"| A
+        BWUI -->|"JMAP · mail-bob:8080"| B
+        USER -->|"JMAP · localhost:8180/8181 (CORS)"| A
+        USER -->|"JMAP · localhost:8180/8181 (CORS)"| B
         A <-->|"SMTP relay · local profiles"| B
     end
 
@@ -65,11 +66,11 @@ flowchart TB
 
 | Component | Responsibility |
 |---|---|
-| Stalwart (per profile) | Mail server: IMAP, SMTP submission, mailbox management |
+| Stalwart (per profile) | Mail server: IMAP, SMTP submission, JMAP, mailbox management |
 | PostgreSQL (email stack) | One database per profile: accounts, mailboxes, metadata, indexes |
 | SeaweedFS (email stack) | One bucket per profile: raw MIME messages and attachments |
-| Roundcube | Browser webmail, one login page, routed per profile |
-| Roundcube PostgreSQL | Preferences, identities, sessions, login → IMAP host mapping |
+| Bulwark | Browser webmail, one login page, two JMAP server entries |
+| Bulwark data volume | Settings, sessions and admin state; never mailbox data |
 | Docker Compose | Container orchestration and the shared `rosalind-mail` network |
 
 ## Storage organisation
@@ -80,11 +81,12 @@ flowchart TB
 | PostgreSQL — `stalwart_bob` | Bob's accounts, mailbox metadata and indexes |
 | SeaweedFS — `stalwart-alice` | Alice's raw messages and attachments |
 | SeaweedFS — `stalwart-bob` | Bob's raw messages and attachments |
-| Roundcube PostgreSQL — `roundcube` | Webmail UI state and `mail_accounts` routing table |
+| Bulwark volume — `bulwark_data` | Webmail settings, sessions and admin state |
 
 Moving a profile's data to another host later means updating only that profile's
 `config/<profile>/config.json` and migrating its database/bucket. The other
-profile is unaffected.
+profile is unaffected. Bulwark's server entry for that profile must be updated
+to the new JMAP URL.
 
 ## Provisioning
 
@@ -95,22 +97,27 @@ the email-server sub-project:
 2. Starts both Stalwart instances in recovery mode.
 3. Applies `provisioning/<profile>.ndjson` with `stalwart-cli`:
    domain, S3 blob store, search store, listeners, administrator and profile
-   user, and the cross-profile SMTP relay route.
+   user, browser-facing JMAP CORS, and the cross-profile SMTP relay route.
 4. Stops recovery mode and starts the normal instances.
 
 Plans are rendered from `provisioning/*.ndjson.tmpl` using `.env` values.
 Re-running provisioning is idempotent: it upserts domains and accounts by
 natural key and updates singleton objects in place.
 
+For an existing local stack, `just enable-bulwark` applies the browser-facing
+JMAP settings (`Http.usePermissiveCors`, `clientIpSource`, `forwardedHops`)
+without resetting mail data.
+
 ## Login routing
 
-| Login | IMAP/SMTP backend |
-|---|---|
-| `alice@alice.rosalind.test` | `mail-alice` |
-| `bob@bob.rosalind.test` | `mail-bob` |
+| Login | JMAP backend | Server entry |
+|---|---|---|
+| `alice@alice.rosalind.test` | `mail-alice` | `alice` |
+| `bob@bob.rosalind.test` | `mail-bob` | `bob` |
 
-Roundcube resolves the host through `virtuser_query` against the
-`mail_accounts` table. SMTP uses `%h`, so submission follows the same profile.
+Bulwark lists both entries on its login page. Users choose a profile and sign
+in through Keycloak. Password login can auto-pick the profile from the typed
+email domain. Each server entry uses the same Keycloak realm as its OIDC issuer.
 
 ## Network and ports
 
@@ -123,8 +130,9 @@ debugging ports are published to the host.
 | Email SeaweedFS S3 | `127.0.0.1:8334` |
 | Alice IMAP / submission / SMTP | `1143` / `1587` / `1025` |
 | Bob IMAP / submission / SMTP | `2143` / `2587` / `2025` |
-| Roundcube PostgreSQL | `127.0.0.1:5434` |
-| Roundcube web UI | `http://localhost:8081` |
+| Alice JMAP (browser-facing) | `127.0.0.1:8180` |
+| Bob JMAP (browser-facing) | `127.0.0.1:8181` |
+| Bulwark web UI | `http://localhost:8081` |
 
 ## Local mail delivery
 
@@ -136,16 +144,21 @@ debugging ports are published to the host.
 
 ## Security notes
 
-Plaintext IMAP and SMTP are used only on the private Docker network so local
-development stays simple. Debugging ports are bound to `127.0.0.1`. A TLS
-profile using self-signed or `mkcert` certificates is a follow-up before this
-stack is exposed beyond the local machine.
+Plaintext IMAP, SMTP and JMAP are used only on the private Docker network and
+loopback. Debugging ports are bound to `127.0.0.1`. Bulwark's browser reaches
+Stalwart JMAP directly, so Stalwart enables permissive CORS and trusts
+`X-Forwarded-For` from Bulwark for local rate limiting. Replace both with an
+explicit CORS allowlist and a TLS reverse proxy before exposing this stack
+beyond the local machine.
 
 ## Backup and restore
 
 Message metadata and message blobs are stored separately. Back up both the
 email PostgreSQL databases and the SeaweedFS volumes, or neither: a
 PostgreSQL-only backup cannot restore message contents.
+
+The Bulwark volume holds only UI settings and sessions; it can be recreated
+without losing mail.
 
 `just mail-reset` deletes only the email sub-project's volumes. It does not
 touch the main Rosalind PostgreSQL or SeaweedFS data. Do not use the root

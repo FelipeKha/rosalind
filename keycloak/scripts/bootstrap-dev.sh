@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Seed local beta users and the Roundcube OAuth client secret.
+# Seed local beta users and the Bulwark OAuth/session secrets.
 #
 # Requires the root docker-compose Keycloak service to be running. Secrets are
-# written to roundcube/.env (mode 600) and are never printed or committed.
+# written to bulwark/.env (mode 600) and are never printed or committed.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -11,6 +11,13 @@ if [[ -f .env ]]; then
 	set -a
 	# shellcheck disable=SC1091
 	. ./.env
+	set +a
+fi
+
+if [[ -f bulwark/.env ]]; then
+	set -a
+	# shellcheck disable=SC1091
+	. ./bulwark/.env
 	set +a
 fi
 
@@ -50,18 +57,39 @@ seed_user() {
 seed_user "alice@alice.rosalind.test" "alice@alice.rosalind.test" "Alice" "Rosalind" "$ALICE_KEYCLOAK_PASSWORD"
 seed_user "bob@bob.rosalind.test" "bob@bob.rosalind.test" "Bob" "Rosalind" "$BOB_KEYCLOAK_PASSWORD"
 
-client_json=$(kcadm get clients -r rosalind -q clientId=roundcube-webmail --fields id)
-client_id=$(printf '%s' "$client_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
-
-secret="${ROUNDCUBE_OAUTH_CLIENT_SECRET:-}"
+secret="${BULWARK_OAUTH_CLIENT_SECRET:-}"
 if [[ -z "$secret" ]]; then
 	secret=$(openssl rand -hex 32)
 fi
 
+client_json=$(kcadm get clients -r rosalind -q clientId=bulwark-webmail --fields id 2>/dev/null || true)
+if [[ "$client_json" != *'"id"'* ]]; then
+	kcadm create clients -r rosalind \
+		-s clientId=bulwark-webmail \
+		-s "name=Bulwark Webmail" \
+		-s enabled=true \
+		-s publicClient=false \
+		-s standardFlowEnabled=true \
+		-s directAccessGrantsEnabled=false \
+		-s serviceAccountsEnabled=false \
+		-s 'attributes={"pkce.code.challenge.method":"S256"}' \
+		-s 'redirectUris=["http://localhost:8081/*","http://127.0.0.1:8081/*"]' \
+		-s 'webOrigins=["http://localhost:8081","http://127.0.0.1:8081"]' \
+		-s 'defaultClientScopes=["basic","web-origins","acr","profile","email","stalwart-mail-audience","urn:ietf:params:oauth:scope:mail","mail:read","mail:send"]' >/dev/null
+	client_json=$(kcadm get clients -r rosalind -q clientId=bulwark-webmail --fields id)
+fi
+client_id=$(printf '%s' "$client_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+
 kcadm update "clients/$client_id" -r rosalind \
 	-s "secret=$secret" \
-	-s 'redirectUris=["http://localhost:8081/index.php/login/oauth","http://127.0.0.1:8081/index.php/login/oauth","http://localhost:8082/index.php/login/oauth","http://127.0.0.1:8082/index.php/login/oauth"]' \
-	-s 'webOrigins=["http://localhost:8081","http://127.0.0.1:8081","http://localhost:8082","http://127.0.0.1:8082"]' >/dev/null
+	-s publicClient=false \
+	-s standardFlowEnabled=true \
+	-s directAccessGrantsEnabled=false \
+	-s serviceAccountsEnabled=false \
+	-s 'attributes={"pkce.code.challenge.method":"S256"}' \
+	-s 'redirectUris=["http://localhost:8081/*","http://127.0.0.1:8081/*"]' \
+	-s 'webOrigins=["http://localhost:8081","http://127.0.0.1:8081"]' \
+	-s 'defaultClientScopes=["basic","web-origins","acr","profile","email","stalwart-mail-audience","urn:ietf:params:oauth:scope:mail","mail:read","mail:send"]' >/dev/null
 
 mail_test_json=$(kcadm get clients -r rosalind -q clientId=rosalind-mail-test --fields id 2>/dev/null || true)
 if [[ "$mail_test_json" == *'"id"'* ]]; then
@@ -80,19 +108,29 @@ else
 		-s 'defaultClientScopes=["basic","profile","email","stalwart-mail-audience","urn:ietf:params:oauth:scope:mail"]' >/dev/null
 fi
 
-rc_env="roundcube/.env"
-if [[ ! -f "$rc_env" ]]; then
-	cp roundcube/.env.example "$rc_env"
+session_secret="${BULWARK_SESSION_SECRET:-}"
+if [[ -z "$session_secret" ]]; then
+	session_secret=$(openssl rand -base64 32)
 fi
-python3 - "$rc_env" "$secret" <<'PY'
+
+admin_password="${BULWARK_ADMIN_PASSWORD:-}"
+if [[ -z "$admin_password" ]]; then
+	admin_password=$(openssl rand -hex 16)
+fi
+
+bulwark_env="bulwark/.env"
+if [[ ! -f "$bulwark_env" ]]; then
+	cp bulwark/.env.example "$bulwark_env"
+fi
+python3 - "$bulwark_env" "$secret" "$session_secret" "$admin_password" <<'PY'
 import sys
 from pathlib import Path
 
 path = Path(sys.argv[1])
-secret = sys.argv[2]
 updates = {
-    "ROUNDCUBE_OAUTH_ENABLED": "true",
-    "ROUNDCUBE_OAUTH_CLIENT_SECRET": secret,
+    "BULWARK_OAUTH_CLIENT_SECRET": sys.argv[2],
+    "BULWARK_SESSION_SECRET": sys.argv[3],
+    "BULWARK_ADMIN_PASSWORD": sys.argv[4],
 }
 lines = path.read_text().splitlines()
 seen: set[str] = set()
@@ -109,5 +147,5 @@ for key, value in updates.items():
         output.append(f"{key}={value}")
 path.write_text("\n".join(output) + "\n")
 PY
-chmod 600 "$rc_env"
-echo "roundcube OAuth client secret written to $rc_env"
+chmod 600 "$bulwark_env"
+echo "Bulwark OAuth/session secrets written to $bulwark_env"
