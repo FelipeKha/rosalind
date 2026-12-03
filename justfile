@@ -18,6 +18,8 @@ default:
 # ==============================================================================
 
 up:
+    docker compose up -d --wait postgres seaweedfs keycloak-db keycloak mail-postgres mail-seaweedfs temporal-postgres temporal temporal-ui
+    ./keycloak/scripts/bootstrap-dev.sh
     docker compose up -d
 
 # Seed local beta users and the Bulwark OAuth/session secrets.
@@ -31,12 +33,12 @@ migrate:
     cd backend && just migrate
 
 dev:
-    docker compose up -d
+    just up
     cd backend && uv sync --group ml
     cd backend && just migrate
     cd backend && just serve
 dev-mcp:
-    docker compose up -d
+    just up
     cd backend && uv sync --group ml
     cd backend && just migrate
     cd backend && just mcp-serve
@@ -46,34 +48,18 @@ dev-mcp:
 # Mail environments + Bulwark
 # ==============================================================================
 
-# Start the shared mail infrastructure (PostgreSQL + S3)
-mail-up:
-    docker compose up -d mail-postgres mail-seaweedfs
-
-# Stop the mail infrastructure (keeps volumes)
-mail-down:
-    docker compose stop mail-postgres mail-seaweedfs
-
 # Show running per-user Stalwart environments
 mail-ps:
     docker ps --filter name=rosalind-mail-
 
-# Start Keycloak, control-plane database, gateway, then Bulwark
-mail-dev:
-    docker compose up -d
-    ./keycloak/scripts/bootstrap-dev.sh
-    just control-plane-bootstrap
-    just jmap-gateway-up
-    cd bulwark && just up
-
 bulwark-up:
-    cd bulwark && just up
+    docker compose up -d bulwark
 
 bulwark-down:
-    cd bulwark && just down
+    docker compose stop bulwark
 
 bulwark-logs:
-    cd bulwark && just logs
+    docker compose logs -f bulwark
 
 bulwark-smoke:
     cd bulwark && just smoke
@@ -144,12 +130,12 @@ source-integration-check:
 source-integration-jmap-probe:
     cd source-integration && just jmap-probe
 
-# Start/stop the local Temporal stack (auto-setup + UI on :8233)
+# Start/stop the shared Temporal stack (auto-setup + UI on :8233)
 source-integration-temporal-up:
-    cd source-integration && just temporal-up
+    docker compose up -d temporal temporal-ui
 
 source-integration-temporal-down:
-    cd source-integration && just temporal-down
+    docker compose stop temporal temporal-ui
 
 source-integration-worker:
     cd source-integration && just worker
@@ -360,18 +346,15 @@ jmap-gateway-test:
 jmap-gateway-check:
     cd jmap-gateway && just check
 
-jmap-gateway-serve:
-    cd jmap-gateway && just serve
-
-# Run the gateway in Docker (must be running for per-user mail environments)
+# Rebuild/restart the gateway (per-user environments attach to it)
 jmap-gateway-up:
-    cd jmap-gateway && docker compose up -d --build
+    docker compose up -d --build jmap-gateway
 
 jmap-gateway-down:
-    cd jmap-gateway && docker compose down
+    docker compose stop jmap-gateway
 
 jmap-gateway-logs:
-    cd jmap-gateway && docker compose logs -f jmap-gateway
+    docker compose logs -f jmap-gateway
 
 
 # ==============================================================================

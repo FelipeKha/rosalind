@@ -9,12 +9,26 @@ client-independent API; the CLI is a client of that API.
 - [Docker](https://www.docker.com/) (for PostgreSQL, SeaweedFS, and integration tests)
 - [just](https://github.com/casey/just) (task runner)
 
-## Start the local infrastructure
+## Start the local stack
 
 ```bash
 cp .env.example .env    # optional; defaults match the compose file
-just up                 # starts PostgreSQL + SeaweedFS
+just up
 ```
+
+`just up` waits for Keycloak, seeds the local users and Bulwark secrets, then
+starts the rest of the stack:
+
+| Service | Address |
+|---|---|
+| PostgreSQL (Rosalind) | `localhost:5432` |
+| SeaweedFS (Rosalind S3) | `localhost:8333` |
+| Keycloak | `localhost:8080` |
+| Mail PostgreSQL | `localhost:5433` |
+| Mail SeaweedFS (S3) | `localhost:8334` |
+| Temporal | `localhost:7233` (UI `localhost:8233`) |
+| JMAP gateway | `localhost:8088` |
+| Bulwark webmail | `localhost:8081` |
 
 When you run recipes through `just`, the root `.env` file is loaded into the
 environment (see `set dotenv-load` in the `justfile`). This feeds both
@@ -22,29 +36,10 @@ environment (see `set dotenv-load` in the `justfile`). This feeds both
 `ROSALIND_DATABASE_URL`, the S3 settings, and the Google OAuth credentials are
 picked up automatically. Already-exported shell variables take precedence.
 
-This starts:
-
-| Service    | Address             |
-|------------|---------------------|
-| PostgreSQL | `localhost:5432`    |
-| SeaweedFS  | `localhost:8333` (S3 API) |
-
-## Local mail environments (development)
-
-Mail is control-plane managed: shared PostgreSQL/S3 infrastructure, one JMAP
-gateway, one Bulwark deployment, and one isolated Stalwart pod per user.
-
-```bash
-just up                       # Postgres, SeaweedFS, Keycloak, mail Postgres/S3
-just keycloak-bootstrap       # seed Alice/Bob + Bulwark OAuth/session secrets
-just control-plane-bootstrap  # create the control database and migrate it
-just jmap-gateway-up          # build and start the shared gateway
-just bulwark-up               # start the webmail UI
-```
-
-Mail environments are provisioned by the control-plane workflow; there is no
-local CLI or PoC entrypoint. Open <http://localhost:8081> and sign in through
-Keycloak. See [`jmap-gateway/`](jmap-gateway/) for the gateway and
+Mail environments are provisioned by the control-plane workflow (Temporal);
+there is no local CLI or PoC entrypoint. The worker creates one isolated
+Stalwart pod per user via the Docker socket. Open <http://localhost:8081> and
+sign in through Keycloak. See [`jmap-gateway/`](jmap-gateway/) for the gateway and
 [`docs/rosalind-docker-mvp-implementation-plan.md`](docs/rosalind-docker-mvp-implementation-plan.md)
 for the architecture. The legacy static Alice/Bob stack (`email-server/`) has
 been retired.

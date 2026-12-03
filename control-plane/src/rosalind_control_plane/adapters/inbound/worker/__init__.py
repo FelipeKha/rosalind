@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
 from temporalio.client import Client
 from temporalio.worker import Worker
@@ -34,33 +35,35 @@ async def run_worker() -> None:
         settings.temporal_address,
         namespace=settings.temporal_namespace,
     )
-    worker = Worker(
-        client,
-        task_queue=settings.temporal_task_queue,
-        workflows=[
-            MigrationReleaseWorkflow,
-            DatabaseMigrationWorkflow,
-            ProvisionMailEnvironmentWorkflow,
-            SuspendMailEnvironmentWorkflow,
-            ResumeMailEnvironmentWorkflow,
-            DeleteMailEnvironmentWorkflow,
-        ],
-        activities=[
-            migrate_environment,
-            provision_mail_environment,
-            suspend_mail_environment,
-            resume_mail_environment,
-            delete_mail_environment,
-        ],
-    )
-    logger.info(
-        "worker_started",
-        extra={
-            "temporal_address": settings.temporal_address,
-            "task_queue": settings.temporal_task_queue,
-        },
-    )
-    await worker.run()
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        worker = Worker(
+            client,
+            task_queue=settings.temporal_task_queue,
+            workflows=[
+                MigrationReleaseWorkflow,
+                DatabaseMigrationWorkflow,
+                ProvisionMailEnvironmentWorkflow,
+                SuspendMailEnvironmentWorkflow,
+                ResumeMailEnvironmentWorkflow,
+                DeleteMailEnvironmentWorkflow,
+            ],
+            activities=[
+                migrate_environment,
+                provision_mail_environment,
+                suspend_mail_environment,
+                resume_mail_environment,
+                delete_mail_environment,
+            ],
+            activity_executor=executor,
+        )
+        logger.info(
+            "worker_started",
+            extra={
+                "temporal_address": settings.temporal_address,
+                "task_queue": settings.temporal_task_queue,
+            },
+        )
+        await worker.run()
 
 
 def main() -> None:

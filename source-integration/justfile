@@ -34,9 +34,3 @@ jmap-probe:
 
 worker:
     uv run python -m rosalind_source_integration.adapters.inbound.worker
-
-temporal-up:
-    docker compose up -d
-
-temporal-down:
-    docker compose down

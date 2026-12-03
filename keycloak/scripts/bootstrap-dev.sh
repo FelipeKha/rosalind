@@ -23,7 +23,7 @@ fi
 
 : "${KEYCLOAK_ADMIN_USER:=admin}"
 : "${KEYCLOAK_ADMIN_PASSWORD:=admin}"
-: "${KEYCLOAK_HOSTNAME:=http://host.docker.internal:8080}"
+: "${KEYCLOAK_KCADM_SERVER:=http://localhost:8080}"
 : "${ALICE_KEYCLOAK_PASSWORD:=alice-keycloak-password}"
 : "${BOB_KEYCLOAK_PASSWORD:=bob-keycloak-password}"
 
@@ -32,7 +32,7 @@ kcadm() {
 }
 
 kcadm config credentials \
-	--server "$KEYCLOAK_HOSTNAME" \
+	--server "$KEYCLOAK_KCADM_SERVER" \
 	--realm master \
 	--user "$KEYCLOAK_ADMIN_USER" \
 	--password "$KEYCLOAK_ADMIN_PASSWORD" >/dev/null
@@ -128,9 +128,9 @@ from pathlib import Path
 
 path = Path(sys.argv[1])
 updates = {
-    "BULWARK_OAUTH_CLIENT_SECRET": sys.argv[2],
-    "BULWARK_SESSION_SECRET": sys.argv[3],
-    "BULWARK_ADMIN_PASSWORD": sys.argv[4],
+    "OAUTH_CLIENT_SECRET": sys.argv[2],
+    "SESSION_SECRET": sys.argv[3],
+    "ADMIN_PASSWORD": sys.argv[4],
 }
 lines = path.read_text().splitlines()
 seen: set[str] = set()

@@ -14,7 +14,7 @@ per-user Stalwart endpoint or a tenant list.
 | Entry | Value |
 |---|---|
 | Browser JMAP URL | `http://localhost:8088` |
-| Bulwark server JMAP URL | `http://host.docker.internal:8088` |
+| Bulwark server JMAP URL | `http://rosalind-jmap-gateway:8088` |
 | OAuth issuer | Keycloak realm `rosalind` |
 
 The gateway validates the Keycloak token (audience `stalwart-mail`), maps
@@ -25,15 +25,10 @@ suspended, or not-ready environments fail closed.
 
 ## Quick start
 
-Start Keycloak and the control plane first, then run the gateway on the host and
-finally Bulwark:
+Bulwark runs from the root compose stack. From the repository root:
 
 ```sh
-(cd .. && docker compose up -d)          # Keycloak + Postgres
-(cd .. && just keycloak-bootstrap)       # beta users + Bulwark OAuth/session secrets
-(cd .. && just jmap-gateway-serve)       # bind ROSALIND_JMAP_HOST=0.0.0.0 for containers
-cp .env.example .env                     # optional; bootstrap writes the secrets
-just up
+just up    # Keycloak, Temporal, control plane, gateway, and Bulwark
 ```
 
 Open <http://localhost:8081> and sign in through Keycloak. Bulwark uses the one
