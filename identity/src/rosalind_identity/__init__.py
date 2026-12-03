@@ -12,6 +12,8 @@ from rosalind_identity.domain.errors import (
     EnvironmentNotOwnedError,
     InactiveAccountError,
     InvalidTokenError,
+    MailEnvironmentNotFoundError,
+    MailEnvironmentNotReadyError,
     MissingScopeError,
 )
 from rosalind_identity.domain.models import (
@@ -19,6 +21,7 @@ from rosalind_identity.domain.models import (
     AccountStatus,
     Principal,
     ResolvedEnvironment,
+    ResolvedMailEnvironment,
     VerifiedToken,
 )
 
@@ -31,8 +34,11 @@ __all__ = [
     "EnvironmentNotOwnedError",
     "InactiveAccountError",
     "InvalidTokenError",
+    "MailEnvironmentNotFoundError",
+    "MailEnvironmentNotReadyError",
     "MissingScopeError",
     "Principal",
     "ResolvedEnvironment",
+    "ResolvedMailEnvironment",
     "VerifiedToken",
 ]

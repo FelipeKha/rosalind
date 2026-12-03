@@ -1,71 +1,55 @@
 # bulwark
 
-One Bulwark webmail instance backed by both local Stalwart profiles.
+One shared Bulwark webmail instance backed by the Rosalind JMAP gateway.
 
-Bulwark is presentation software: it talks JMAP to Stalwart and keeps no copy
+Bulwark is presentation software: it talks JMAP to the gateway and keeps no copy
 of the mail. Its `/app/data` volume stores only Bulwark settings, sessions and
 admin state.
 
 ## How routing works
 
-Bulwark exposes both Stalwart instances as selectable JMAP servers:
+Bulwark exposes a single JMAP server entry — the gateway — and never holds a
+per-user Stalwart endpoint or a tenant list.
 
-| Server entry | Stalwart backend | Browser JMAP URL |
-|---|---|---|
-| `alice` | `mail-alice` | `http://localhost:8180` |
-| `bob` | `mail-bob` | `http://localhost:8181` |
+| Entry | Value |
+|---|---|
+| Browser JMAP URL | `http://localhost:8088` |
+| Bulwark server JMAP URL | `http://host.docker.internal:8088` |
+| OAuth issuer | Keycloak realm `rosalind` |
 
-Both entries use the same Keycloak realm as their OAuth issuer. The login page
-lists the servers; users choose the profile and then use "Sign in with SSO".
-Password login can auto-pick the profile from the typed email domain.
-
-Bulwark's own server reaches Stalwart through Docker service names
-(`http://mail-alice:8080`, `http://mail-bob:8080`), while the browser uses the
-loopback JMAP ports.
+The gateway validates the Keycloak token (audience `stalwart-mail`), maps
+`(iss, sub)` to the account's **ready** mail environment, and proxies JMAP. It
+rewrites session/API/upload/download URLs to the gateway origin, so private
+Stalwart endpoints and per-user inventory never reach the browser. Unknown,
+suspended, or not-ready environments fail closed.
 
 ## Quick start
 
-The email-server sub-project must be running first because both share the
-external `rosalind-mail` Docker network.
+Start Keycloak and the control plane first, then run the gateway on the host and
+finally Bulwark:
 
 ```sh
-(cd .. && docker compose up -d)          # Keycloak
+(cd .. && docker compose up -d)          # Keycloak + Postgres
 (cd .. && just keycloak-bootstrap)       # beta users + Bulwark OAuth/session secrets
-(cd ../email-server && just up)          # Stalwart + OIDC + browser JMAP CORS
+(cd .. && just jmap-gateway-serve)       # bind ROSALIND_JMAP_HOST=0.0.0.0 for containers
 cp .env.example .env                     # optional; bootstrap writes the secrets
 just up
 ```
 
-Open <http://localhost:8081>. Choose Alice or Bob and sign in through Keycloak.
-
-Verify the health endpoint and both SSO routes:
-
-```sh
-just smoke
-```
+Open <http://localhost:8081> and sign in through Keycloak. Bulwark uses the one
+shared gateway; the gateway routes each user to their own environment.
 
 ## Keycloak OAuth
 
 Bulwark is the `bulwark-webmail` Keycloak client. `just keycloak-bootstrap`
 creates or updates that client and writes the OAuth, session and admin secrets
-to `bulwark/.env` (mode 600).
+to `bulwark/.env` (mode 600). The client includes the `stalwart-mail-audience`
+scope, so its access tokens carry the audience the gateway and Stalwart require.
 
 The OAuth callback is locale-prefixed
 (`http://localhost:8081/<locale>/auth/callback`), so the development client
 allows `http://localhost:8081/*` and `http://127.0.0.1:8081/*`. Production
 deployments should register exact callback URIs.
-
-## Stalwart requirements
-
-The browser talks directly to Stalwart JMAP from the webmail origin, so both
-Stalwart instances must allow CORS. The email-server provisioning sets:
-
-- `Http.usePermissiveCors = true`
-- `Http.clientIpSource = xForwardedFor`
-- `Http.forwardedHops = 1`
-
-For an existing local mail stack, run `just enable-bulwark` (or
-`cd ../email-server && just enable-bulwark`) once before starting Bulwark.
 
 ## Notes
 

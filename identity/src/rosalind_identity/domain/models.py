@@ -15,6 +15,7 @@ __all__ = [
     "AccountStatus",
     "Principal",
     "ResolvedEnvironment",
+    "ResolvedMailEnvironment",
     "VerifiedToken",
 ]
 
@@ -67,3 +68,16 @@ class ResolvedEnvironment:
     deployment_type: str
     database_locator: str
     secret_ref: str
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedMailEnvironment:
+    """A user's routable, isolated mail environment (one Stalwart pod).
+
+    ``private_endpoint`` is a cluster-internal address. It must never be
+    returned to a browser; the gateway proxies to it server-side.
+    """
+
+    environment_id: uuid.UUID
+    private_endpoint: str
+    status: str

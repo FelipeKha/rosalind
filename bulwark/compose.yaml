@@ -10,11 +10,12 @@ services:
       - "127.0.0.1:${BULWARK_PORT:-8081}:3000"
     environment:
       APP_NAME: Rosalind Mail
-      # Disables the setup wizard; the server entries below carry the real routes.
-      JMAP_SERVER_URL: http://host.docker.internal:8180
+      # One shared gateway resolves the caller's Stalwart environment from the
+      # validated token. Bulwark never holds a per-user server list.
+      JMAP_SERVER_URL: http://host.docker.internal:8088
       JMAP_SERVERS: >-
-        [{"id":"alice","label":"Alice","url":"http://localhost:8180","internalUrl":"http://mail-alice:8080","domains":["alice.rosalind.test"],"oauth":{"issuerUrl":"http://host.docker.internal:8080/realms/rosalind"}},{"id":"bob","label":"Bob","url":"http://localhost:8181","internalUrl":"http://mail-bob:8080","domains":["bob.rosalind.test"],"oauth":{"issuerUrl":"http://host.docker.internal:8080/realms/rosalind"}}]
-      JMAP_SERVER_AUTO_PICK_BY_DOMAIN: "true"
+        [{"id":"rosalind","label":"Rosalind Mail","url":"http://localhost:8088","internalUrl":"http://host.docker.internal:8088","domains":["rosalind.test"],"oauth":{"issuerUrl":"http://host.docker.internal:8080/realms/rosalind"}}]
+      JMAP_SERVER_AUTO_PICK_BY_DOMAIN: "false"
       OAUTH_ENABLED: "true"
       OAUTH_CLIENT_ID: bulwark-webmail
       OAUTH_CLIENT_SECRET: ${BULWARK_OAUTH_CLIENT_SECRET:-}

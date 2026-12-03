@@ -7,9 +7,9 @@ set dotenv-load := true
 default:
     @just --list
 
-# Start Bulwark (requires the email-server stack to be running)
+# Start Bulwark (requires the gateway and control plane)
 up:
-    @docker network inspect rosalind-mail >/dev/null 2>&1 || (echo "Start email-server first: (cd ../email-server && just up)" >&2; exit 1)
+    @docker network inspect rosalind-mail >/dev/null 2>&1 || (echo "Start the mail gateway/network first" >&2; exit 1)
     @test -f .env || (echo "Run 'just keycloak-bootstrap' from the repository root first" >&2; exit 1)
     @grep -q '^BULWARK_OAUTH_CLIENT_SECRET=..*' .env || (echo "Run 'just keycloak-bootstrap' to write Bulwark secrets" >&2; exit 1)
     docker compose up -d

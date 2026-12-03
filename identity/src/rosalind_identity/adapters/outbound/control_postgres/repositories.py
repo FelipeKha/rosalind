@@ -19,14 +19,21 @@ from rosalind_identity.domain.errors import (
     EnvironmentNotActiveError,
     EnvironmentNotFoundError,
     EnvironmentNotOwnedError,
+    MailEnvironmentNotFoundError,
+    MailEnvironmentNotReadyError,
 )
 from rosalind_identity.domain.models import (
     Account,
     AccountStatus,
     ResolvedEnvironment,
+    ResolvedMailEnvironment,
 )
 
-__all__ = ["ControlAccountRepository", "ControlEnvironmentRepository"]
+__all__ = [
+    "ControlAccountRepository",
+    "ControlEnvironmentRepository",
+    "ControlMailEnvironmentRepository",
+]
 
 _SELECT_ACCOUNT = text(
     "SELECT a.account_id, a.status FROM control.accounts a "
@@ -52,6 +59,12 @@ _SELECT_DEFAULT_ENVIRONMENT = text(
     "FROM control.environments "
     "WHERE user_id = :account_id AND status = 'active' "
     "ORDER BY created_at LIMIT 1"
+)
+_SELECT_MAIL_ENVIRONMENT = text(
+    "SELECT environment_id, status, private_endpoint "
+    "FROM control.mail_environments "
+    "WHERE account_id = :account_id AND status <> 'deleted' "
+    "ORDER BY created_at DESC LIMIT 1"
 )
 
 
@@ -192,3 +205,35 @@ class ControlEnvironmentRepository:
                 .first()
             )
         return dict(row) if row is not None else None
+
+
+class ControlMailEnvironmentRepository:
+    """Resolve an account's routable mail environment, failing closed."""
+
+    def __init__(
+        self,
+        *,
+        control_database_url: str,
+        engine: Engine | None = None,
+    ) -> None:
+        self._engine = engine or create_engine(control_database_url, pool_pre_ping=True)
+
+    def resolve_ready(self, account_id: uuid.UUID) -> ResolvedMailEnvironment:
+        with self._engine.connect() as connection:
+            row = (
+                connection.execute(_SELECT_MAIL_ENVIRONMENT, {"account_id": account_id})
+                .mappings()
+                .first()
+            )
+        if row is None:
+            raise MailEnvironmentNotFoundError(str(account_id))
+
+        status = str(row["status"])
+        endpoint = row["private_endpoint"]
+        if status != "ready" or not endpoint:
+            raise MailEnvironmentNotReadyError(f"mail environment is {status}")
+        return ResolvedMailEnvironment(
+            environment_id=uuid.UUID(str(row["environment_id"])),
+            private_endpoint=str(endpoint),
+            status=status,
+        )

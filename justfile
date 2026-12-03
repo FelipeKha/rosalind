@@ -371,6 +371,32 @@ rag-serve:
 
 
 # ==============================================================================
+# JMAP gateway (identity-bound routing to per-user Stalwart)
+# ==============================================================================
+
+jmap-gateway-install:
+    cd jmap-gateway && uv sync
+
+jmap-gateway-format:
+    cd jmap-gateway && just format
+
+jmap-gateway-lint:
+    cd jmap-gateway && just lint
+
+jmap-gateway-typecheck:
+    cd jmap-gateway && just typecheck
+
+jmap-gateway-test:
+    cd jmap-gateway && just test
+
+jmap-gateway-check:
+    cd jmap-gateway && just check
+
+jmap-gateway-serve:
+    cd jmap-gateway && just serve
+
+
+# ==============================================================================
 # Database management service (migrations)
 # ==============================================================================
 
@@ -511,6 +537,7 @@ check:
     just contracts-check
     just identity-check
     just control-plane-check
+    just jmap-gateway-check
     just source-integration-check
     just content-processing-check
     just indexing-check
@@ -531,6 +558,7 @@ ci:
     just contracts-check
     just identity-check
     just control-plane-check
+    just jmap-gateway-check
     just source-integration-check
     just content-processing-check
     just indexing-check

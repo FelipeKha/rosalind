@@ -12,12 +12,14 @@ from typing import Protocol
 from rosalind_identity.domain.models import (
     Account,
     ResolvedEnvironment,
+    ResolvedMailEnvironment,
     VerifiedToken,
 )
 
 __all__ = [
     "AccountRepository",
     "EnvironmentRepository",
+    "MailEnvironmentRepository",
     "SecretProvider",
     "ServiceTokenProvider",
     "TokenVerifier",
@@ -47,6 +49,15 @@ class EnvironmentRepository(Protocol):
         requested_environment_id: uuid.UUID | None = None,
     ) -> ResolvedEnvironment:
         """Return an environment the account owns, or raise a domain error."""
+
+
+class MailEnvironmentRepository(Protocol):
+    def resolve_ready(self, account_id: uuid.UUID) -> ResolvedMailEnvironment:
+        """Return the account's routable mail environment, or raise.
+
+        Implementations must fail closed: missing, ambiguous or non-``ready``
+        environments never resolve to a default or another user's environment.
+        """
 
 
 class SecretProvider(Protocol):
