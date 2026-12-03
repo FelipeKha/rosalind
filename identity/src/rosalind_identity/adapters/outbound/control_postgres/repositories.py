@@ -1,7 +1,7 @@
 """Resolve validated identities and environments from the control schema.
 
 The control plane owns ``control.accounts``, ``control.principals`` and
-``control.environments`` (migrations live in the database-management service).
+``control.environments`` (migrations live in the control-plane service).
 This adapter uses narrow SQL so compute services need no import dependency on
 that service. It stores no credentials: environment resolution returns a secret
 reference, never a password.

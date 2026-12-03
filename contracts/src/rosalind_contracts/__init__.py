@@ -1,7 +1,7 @@
 """Rosalind shared contracts: versioned events and read-only schema views.
 
 Pure standard library only. Consumers (source-integration, content-processing,
-database-management) import this package so there is a single source of truth
+control-plane) import this package so there is a single source of truth
 for the event wire format and the cross-service column contracts.
 """
 

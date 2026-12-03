@@ -1,0 +1,138 @@
+"""Docker-backed runtime for per-user Stalwart environments.
+
+This is the only module allowed to talk to the Docker Engine. It is confined to
+the provisioner; the gateway and application services never see Docker types.
+All resources are named deterministically and labelled so reconciliation can
+find them without storing ephemeral container IPs.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import docker
+from docker.errors import NotFound
+
+from rosalind_control_plane.application.ports.mail_runtime import (
+    RuntimeHandle,
+    RuntimeSpec,
+    RuntimeStatus,
+)
+
+__all__ = ["DockerRuntimeProvisioner"]
+
+_MANAGED_LABEL = "rosalind.managed"
+_PRIVATE_PORT = 8080
+
+
+class DockerRuntimeProvisioner:
+    def __init__(
+        self, client: Any | None = None, *, private_port: int = _PRIVATE_PORT
+    ) -> None:
+        self._client: Any = client or docker.from_env()
+        self._private_port = private_port
+
+    def ensure_network(self, network_name: str) -> None:
+        try:
+            self._client.networks.get(network_name)
+        except NotFound:
+            self._client.networks.create(
+                network_name,
+                driver="bridge",
+                labels={_MANAGED_LABEL: "true"},
+            )
+
+    def ensure_volume(self, volume_name: str) -> None:
+        try:
+            self._client.volumes.get(volume_name)
+        except NotFound:
+            self._client.volumes.create(
+                name=volume_name, labels={_MANAGED_LABEL: "true"}
+            )
+
+    def ensure_container(self, spec: RuntimeSpec) -> RuntimeHandle:
+        try:
+            container = self._client.containers.get(spec.container_name)
+        except NotFound:
+            volumes = {
+                spec.volume_name: {
+                    "bind": spec.data_mount_path,
+                    "mode": "rw",
+                },
+                spec.config_path: {
+                    "bind": spec.config_mount_path,
+                    "mode": "ro",
+                },
+            }
+            options: dict[str, Any] = {
+                "image": spec.image,
+                "name": spec.container_name,
+                "detach": True,
+                "environment": dict(spec.environment),
+                "labels": {_MANAGED_LABEL: "true", **dict(spec.labels)},
+                "volumes": volumes,
+                "network": spec.network_name,
+                "restart_policy": {"Name": "unless-stopped"},
+            }
+            if spec.memory_limit is not None:
+                options["mem_limit"] = spec.memory_limit
+            if spec.nano_cpus is not None:
+                options["nano_cpus"] = spec.nano_cpus
+            container = self._client.containers.create(**options)
+        return RuntimeHandle(
+            runtime_ref=str(container.id),
+            private_endpoint=f"http://{spec.container_name}:{self._private_port}",
+        )
+
+    def start(self, runtime_ref: str) -> None:
+        container = self._get(runtime_ref)
+        if container is not None:
+            container.reload()
+            if container.status != "running":
+                container.start()
+
+    def stop(self, runtime_ref: str) -> None:
+        container = self._get(runtime_ref)
+        if container is not None:
+            container.reload()
+            if container.status == "running":
+                container.stop(timeout=30)
+
+    def remove(self, runtime_ref: str) -> None:
+        container = self._get(runtime_ref)
+        if container is not None:
+            container.remove(force=True, v=False)
+
+    def remove_network(self, network_name: str) -> None:
+        try:
+            self._client.networks.get(network_name).remove()
+        except NotFound:
+            return
+
+    def remove_volume(self, volume_name: str) -> None:
+        try:
+            self._client.volumes.get(volume_name).remove(force=True)
+        except NotFound:
+            return
+
+    def status(self, runtime_ref: str) -> RuntimeStatus:
+        container = self._get(runtime_ref)
+        if container is None:
+            return RuntimeStatus(running=False, healthy=False, detail="missing")
+        container.reload()
+        state = container.attrs.get("State", {})
+        running = bool(state.get("Running", False))
+        health = state.get("Health", {})
+        health_status = health.get("Status") if isinstance(health, dict) else None
+        healthy = health_status == "healthy" if health_status else running
+        return RuntimeStatus(
+            running=running,
+            healthy=healthy,
+            detail=health_status or state.get("Status"),
+        )
+
+    def _get(self, runtime_ref: str) -> Any | None:
+        try:
+            return self._client.containers.get(runtime_ref)
+        except NotFound:
+            return None

@@ -374,39 +374,39 @@ rag-serve:
 # Database management service (migrations)
 # ==============================================================================
 
-database-management-install:
-    cd database-management && uv sync
+control-plane-install:
+    cd control-plane && uv sync
 
-database-management-format:
-    cd database-management && just format
+control-plane-format:
+    cd control-plane && just format
 
-database-management-lint:
-    cd database-management && just lint
+control-plane-lint:
+    cd control-plane && just lint
 
-database-management-typecheck:
-    cd database-management && just typecheck
+control-plane-typecheck:
+    cd control-plane && just typecheck
 
-database-management-test:
-    cd database-management && just test
+control-plane-test:
+    cd control-plane && just test
 
-database-management-check:
-    cd database-management && just check
+control-plane-check:
+    cd control-plane && just check
 
-database-management-migrate:
-    cd database-management && just migrate
+control-plane-migrate:
+    cd control-plane && just migrate
 
 # Bind a validated Keycloak principal to an existing environment:
-#   just database-management-bind-principal --environment <uuid> --issuer <iss> --subject <sub>
-database-management-bind-principal *ARGS:
-    cd database-management && uv run python -m rosalind_database_management bind-principal {{ARGS}}
+#   just control-plane-bind-principal --environment <uuid> --issuer <iss> --subject <sub>
+control-plane-bind-principal *ARGS:
+    cd control-plane && uv run python -m rosalind_control_plane bind-principal {{ARGS}}
 
 # Suspend/reactivate a Rosalind account by internal account id:
-#   just database-management-suspend-account --account <uuid>
-database-management-suspend-account *ARGS:
-    cd database-management && uv run python -m rosalind_database_management suspend-account {{ARGS}}
+#   just control-plane-suspend-account --account <uuid>
+control-plane-suspend-account *ARGS:
+    cd control-plane && uv run python -m rosalind_control_plane suspend-account {{ARGS}}
 
-database-management-activate-account *ARGS:
-    cd database-management && uv run python -m rosalind_database_management activate-account {{ARGS}}
+control-plane-activate-account *ARGS:
+    cd control-plane && uv run python -m rosalind_control_plane activate-account {{ARGS}}
 
 
 # ==============================================================================
@@ -510,7 +510,7 @@ check:
     just backend-check
     just contracts-check
     just identity-check
-    just database-management-check
+    just control-plane-check
     just source-integration-check
     just content-processing-check
     just indexing-check
@@ -530,7 +530,7 @@ ci:
     just backend-check
     just contracts-check
     just identity-check
-    just database-management-check
+    just control-plane-check
     just source-integration-check
     just content-processing-check
     just indexing-check
