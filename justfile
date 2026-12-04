@@ -22,7 +22,7 @@ up:
     ./keycloak/scripts/bootstrap-dev.sh
     docker compose up -d
 
-# Seed local beta users and the Bulwark OAuth/session secrets.
+# Configure Keycloak clients and write the Bulwark OAuth/session secrets.
 keycloak-bootstrap:
     ./keycloak/scripts/bootstrap-dev.sh
 

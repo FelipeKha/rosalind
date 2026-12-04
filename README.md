@@ -16,8 +16,8 @@ cp .env.example .env    # optional; defaults match the compose file
 just up
 ```
 
-`just up` waits for Keycloak, seeds the local users and Bulwark secrets, then
-starts the rest of the stack:
+`just up` waits for Keycloak, configures the Keycloak clients and writes the
+Bulwark secrets, then starts the rest of the stack:
 
 | Service | Address |
 |---|---|
@@ -41,8 +41,8 @@ there is no local CLI or PoC entrypoint. The worker creates one isolated
 Stalwart pod per user via the Docker socket. Open <http://localhost:8081> and
 sign in through Keycloak. See [`jmap-gateway/`](jmap-gateway/) for the gateway and
 [`docs/rosalind-docker-mvp-implementation-plan.md`](docs/rosalind-docker-mvp-implementation-plan.md)
-for the architecture. The legacy static Alice/Bob stack (`email-server/`) has
-been retired.
+for the architecture. The legacy static mail stack (`email-server/`) has been
+retired.
 
 ## Run the backend
 

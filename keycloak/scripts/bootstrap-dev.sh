@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Seed local beta users and the Bulwark OAuth/session secrets.
+# Configure Keycloak clients and write the Bulwark OAuth/session secrets.
 #
 # Requires the root docker-compose Keycloak service to be running. Secrets are
 # written to bulwark/.env (mode 600) and are never printed or committed.
@@ -24,8 +24,6 @@ fi
 : "${KEYCLOAK_ADMIN_USER:=admin}"
 : "${KEYCLOAK_ADMIN_PASSWORD:=admin}"
 : "${KEYCLOAK_KCADM_SERVER:=http://localhost:8080}"
-: "${ALICE_KEYCLOAK_PASSWORD:=alice-keycloak-password}"
-: "${BOB_KEYCLOAK_PASSWORD:=bob-keycloak-password}"
 
 kcadm() {
 	docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@"
@@ -36,26 +34,6 @@ kcadm config credentials \
 	--realm master \
 	--user "$KEYCLOAK_ADMIN_USER" \
 	--password "$KEYCLOAK_ADMIN_PASSWORD" >/dev/null
-
-seed_user() {
-	local username="$1" email="$2" first="$3" last="$4" password="$5"
-	local existing
-	existing=$(kcadm get users -r rosalind -q "username=$username" --fields id 2>/dev/null || true)
-	if [[ "$existing" != *'"id"'* ]]; then
-		kcadm create users -r rosalind \
-			-s "username=$username" \
-			-s "email=$email" \
-			-s emailVerified=true \
-			-s enabled=true \
-			-s "firstName=$first" \
-			-s "lastName=$last" >/dev/null
-	fi
-	kcadm set-password -r rosalind --username "$username" --new-password "$password" >/dev/null
-	echo "seeded $username"
-}
-
-seed_user "alice@alice.rosalind.test" "alice@alice.rosalind.test" "Alice" "Rosalind" "$ALICE_KEYCLOAK_PASSWORD"
-seed_user "bob@bob.rosalind.test" "bob@bob.rosalind.test" "Bob" "Rosalind" "$BOB_KEYCLOAK_PASSWORD"
 
 secret="${BULWARK_OAUTH_CLIENT_SECRET:-}"
 if [[ -z "$secret" ]]; then
