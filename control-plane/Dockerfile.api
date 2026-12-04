@@ -1,0 +1,18 @@
+# Build from the repository root so the local identity package is available:
+#   docker build -f control-plane/Dockerfile.api .
+FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim
+
+WORKDIR /app
+
+COPY identity/pyproject.toml identity/uv.lock /app/identity/
+COPY identity/src /app/identity/src
+COPY control-plane/pyproject.toml control-plane/uv.lock /app/control-plane/
+COPY control-plane/src /app/control-plane/src
+
+WORKDIR /app/control-plane
+RUN uv sync --frozen --no-dev --extra api
+
+ENV PATH="/app/control-plane/.venv/bin:$PATH"
+EXPOSE 3000
+
+CMD ["uvicorn", "rosalind_control_plane.adapters.inbound.http.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "3000"]

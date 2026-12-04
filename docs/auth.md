@@ -174,11 +174,51 @@ start with it off in a production environment.
 
 ## Keycloak realm and docker-compose
 
-The local mail stack uses `http://auth.rosalind.test:8080` as the single
-browser and container Keycloak host. Add `127.0.0.1 auth.rosalind.test` to
-`/etc/hosts`; `just doctor` validates it. Dev runs with `sslRequired=none` and
-Keycloak registration events enabled (`REGISTER`/`REGISTER_ERROR`); production
-must use HTTPS and disable the dev event logging.
+The local mail stack puts every browser-facing origin under `*.rosalind.test`
+behind the Caddy dev edge:
+
+| Origin | Purpose |
+|---|---|
+| `http://rosalind.test` | landing page (`rosalind-web/`) |
+| `http://app.rosalind.test` | onboarding app (`rosalind-app/`) + `/api` |
+| `http://auth.rosalind.test` | Keycloak (SSO and issuer) |
+| `http://mail.rosalind.test` | Bulwark webmail |
+| `http://jmap.rosalind.test` | JMAP gateway |
+
+Add this line to `/etc/hosts`; `just doctor` validates the edge and prints it if
+it is missing:
+
+```text
+127.0.0.1 rosalind.test app.rosalind.test auth.rosalind.test mail.rosalind.test jmap.rosalind.test
+```
+
+Dev runs with `sslRequired=none` and Keycloak registration events enabled
+(`REGISTER`/`REGISTER_ERROR`); production must use HTTPS and disable the dev
+event logging.
+
+### Browser onboarding and token audiences
+
+The onboarding app reuses the public **`rosalind-web`** Keycloak client (PKCE
+`S256`) rather than creating a second browser client. Its default client scopes
+include `rosalind-control-audience`, so the app's access token is accepted by
+the control-plane API:
+
+- control-plane API audience: `rosalind-control-api`;
+- required scope: `rosalind-control-audience`;
+- the API JIT-creates the control account/principal, starts
+  `ProvisionMailEnvironmentWorkflow`, and exposes `ensure`/`status` at
+  `http://app.rosalind.test/api/mail/onboarding/*`;
+- the app polls until `ready`, then redirects to `http://mail.rosalind.test`.
+
+The portal token is **not** a JMAP token and is never passed to Bulwark.
+Bulwark performs its own SSO flow and receives a `stalwart-mail` audience token
+from the `bulwark-webmail` client.
+
+Rosalind owns `@rosalind.test` addresses, so the `email-verified` hardcoded
+claim mapper on `rosalind-web` and `bulwark-webmail` asserts
+`email_verified=true`. The stock `email` scope still maps the user's
+`emailVerified` property for other clients; this mapper only changes the
+first-party mailbox clients.
 
 The realm and clients are imported from `keycloak/rosalind-realm.json` on
 container start (`start-dev --import-realm`), so no manual admin-console setup

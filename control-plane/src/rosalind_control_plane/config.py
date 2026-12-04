@@ -75,5 +75,16 @@ class Settings(BaseSettings):
     mail_memory_limit: str | None = None
     mail_nano_cpus: int | None = None
 
+    # User-facing onboarding API. It authenticates with the shared identity
+    # package and starts the same Temporal workflow as the signup reconciler.
+    control_api_issuer: str = "http://auth.rosalind.test/realms/rosalind"
+    control_api_audience: str = "rosalind-control-api"
+    control_api_scope: str = "rosalind-control-audience"
+    control_api_jwks_url: str | None = None
+    portal_keycloak_url: str = "http://auth.rosalind.test"
+    portal_keycloak_realm: str = "rosalind"
+    portal_client_id: str = "rosalind-web"
+    portal_bulwark_url: str = "http://mail.rosalind.test"
+
 
 settings = Settings()

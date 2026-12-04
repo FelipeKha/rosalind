@@ -56,7 +56,7 @@ flowchart TB
             BWUI --> BWDATA
         end
 
-        USER["Web browser"] -->|"HTTP · localhost:8081"| BWUI
+        USER["Web browser"] -->|"HTTP · mail.rosalind.test"| BWUI
         BWUI -->|"JMAP · mail-alice:8080"| A
         BWUI -->|"JMAP · mail-bob:8080"| B
         USER -->|"JMAP · localhost:8180/8181 (CORS)"| A
@@ -138,7 +138,7 @@ debugging ports are published to the host.
 | Bob IMAP / submission / SMTP | `2143` / `2587` / `2025` |
 | Alice JMAP (browser-facing) | `127.0.0.1:8180` |
 | Bob JMAP (browser-facing) | `127.0.0.1:8181` |
-| Bulwark web UI | `http://localhost:8081` |
+| Bulwark web UI | `http://mail.rosalind.test` |
 
 ## Local mail delivery
 

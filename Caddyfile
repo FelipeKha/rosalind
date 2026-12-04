@@ -1,0 +1,48 @@
+{
+	admin off
+	auto_https off
+}
+
+# Local-only health endpoint for the compose healthcheck.
+http://127.0.0.1 {
+	respond /healthz 200
+	respond 404
+}
+
+# Public landing page. Kept separate from the authenticated app.
+http://rosalind.test {
+	root * /srv/rosalind-web
+	encode gzip
+	file_server
+}
+
+# Authenticated onboarding app and its control-plane API.
+http://app.rosalind.test {
+	encode gzip
+
+	handle /api/* {
+		reverse_proxy control-plane-api:3000
+	}
+
+	handle {
+		root * /srv/rosalind-app
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# Keycloak. The browser, mail containers and control-plane API all use this
+# origin so the issuer, redirect URIs, CORS and SSO cookies share one site.
+http://auth.rosalind.test {
+	reverse_proxy keycloak:8080
+}
+
+# Shared webmail.
+http://mail.rosalind.test {
+	reverse_proxy bulwark:3000
+}
+
+# Browser-facing JMAP gateway.
+http://jmap.rosalind.test {
+	reverse_proxy rosalind-jmap-gateway:8088
+}

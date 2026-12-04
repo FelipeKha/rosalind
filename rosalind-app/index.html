@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rosalind — Your private mailbox</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="brand">
+      <span class="brand-mark" aria-hidden="true">R</span>
+      <span>Rosalind</span>
+    </header>
+
+    <section id="signed-out" class="card" hidden>
+      <h1>Your private data space</h1>
+      <p class="lede">Sign in to set up your Rosalind mailbox.</p>
+      <div class="actions">
+        <button id="sign-in" class="primary" type="button">Sign in</button>
+        <button id="create-account" class="secondary" type="button">Create account</button>
+      </div>
+    </section>
+
+    <section id="signed-in" class="card" hidden>
+      <p class="eyebrow">Setting up your private mailbox</p>
+      <h1 id="mail-address" class="address">your mailbox</h1>
+      <p class="lede" id="status-message">Starting your account…</p>
+
+      <ol class="steps" aria-label="Provisioning progress">
+        <li id="step-account" class="done">Account secured</li>
+        <li id="step-storage" class="active">Private storage and mail service</li>
+        <li id="step-ready">Ready</li>
+      </ol>
+
+      <p class="hint">This usually takes under a minute. You can close this tab; setup will continue.</p>
+    </section>
+
+    <section id="error" class="card error" hidden>
+      <h1>We couldn't finish setting up your mailbox</h1>
+      <p id="error-message" class="lede"></p>
+      <div class="actions">
+        <button id="retry" class="primary" type="button">Try again</button>
+        <button id="sign-out" class="secondary" type="button">Sign out</button>
+      </div>
+    </section>
+
+    <p class="footnote">Rosalind never sees your password. Authentication is handled by Keycloak.</p>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -259,8 +259,9 @@ def _route(request: Request) -> Route:
         ) from exc
     except (MailEnvironmentNotFoundError, MailEnvironmentNotReadyError) as exc:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No routable mail environment",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Mail environment is being provisioned",
+            headers={"Retry-After": "5"},
         ) from exc
     logger.info(
         "route_resolved",

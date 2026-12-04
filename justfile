@@ -23,9 +23,20 @@ up:
     docker compose up -d
     @./scripts/doctor.sh || true
 
-# Diagnose the local stack (Keycloak host, gateway, Bulwark)
+# Diagnose the local stack (rosalind.test edge, Keycloak, gateway, Bulwark, onboarding API)
 doctor:
     ./scripts/doctor.sh
+
+# Show onboarding API logs
+app-logs:
+    docker compose logs -f control-plane-api
+
+# Rebuild/restart the local edge and onboarding API
+edge-up:
+    docker compose up -d --build control-plane-api caddy
+
+edge-down:
+    docker compose stop caddy control-plane-api
 
 # Configure Keycloak clients and write the Bulwark OAuth/session secrets.
 keycloak-bootstrap:
@@ -480,6 +491,7 @@ shfmt:
 docker-lint:
     hadolint backend/Dockerfile
     hadolint control-plane/Dockerfile
+    hadolint control-plane/Dockerfile.api
     hadolint jmap-gateway/Dockerfile
 
 docker-scan:

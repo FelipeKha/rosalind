@@ -56,6 +56,7 @@ class Principal:
     subject: str
     client_id: str | None = None
     scopes: frozenset[str] = field(default_factory=frozenset)
+    mail_address: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

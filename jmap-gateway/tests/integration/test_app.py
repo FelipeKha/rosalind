@@ -155,7 +155,8 @@ def test_non_ready_environment_fails_closed() -> None:
             "/.well-known/jmap", headers={"Authorization": "Bearer good"}
         )
 
-    assert response.status_code == 404
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "5"
 
 
 def test_api_post_is_forwarded() -> None:

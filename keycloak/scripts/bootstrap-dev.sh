@@ -29,6 +29,45 @@ kcadm() {
 	docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@"
 }
 
+# Rosalind provisions the mailbox address, so it is verified by construction.
+# The stock email scope maps the (false) user property; this claim mapper makes
+# the token reflect the owned address without inventing a second verification
+# flow in Keycloak's registration UI.
+ensure_email_verified_mapper() {
+	local client_id="$1"
+	local config='{"claim.name":"email_verified","claim.value":"true","jsonType.label":"boolean","access.token.claim":"true","id.token.claim":"true","userinfo.token.claim":"true"}'
+	local existing mapper_id
+	existing=$(kcadm get "clients/$client_id/protocol-mappers/models" -r rosalind \
+		--fields id,name 2>/dev/null || true)
+	mapper_id=""
+	if [[ -n "$existing" ]]; then
+		mapper_id=$(printf '%s' "$existing" | python3 -c '
+import json, sys
+try:
+    items = json.load(sys.stdin)
+except Exception:
+    items = []
+for item in items:
+    if item.get("name") == "email-verified":
+        print(item.get("id", ""))
+        break
+' 2>/dev/null || true)
+	fi
+	if [[ -n "$mapper_id" ]]; then
+		kcadm update "clients/$client_id/protocol-mappers/models/$mapper_id" -r rosalind \
+			-s name=email-verified \
+			-s protocol=openid-connect \
+			-s protocolMapper=oidc-hardcoded-claim-mapper \
+			-s "config=$config" >/dev/null
+	else
+		kcadm create "clients/$client_id/protocol-mappers/models" -r rosalind \
+			-s name=email-verified \
+			-s protocol=openid-connect \
+			-s protocolMapper=oidc-hardcoded-claim-mapper \
+			-s "config=$config" >/dev/null
+	fi
+}
+
 kcadm config credentials \
 	--server "$KEYCLOAK_KCADM_SERVER" \
 	--realm master \
@@ -69,8 +108,8 @@ if [[ "$client_json" != *'"id"'* ]]; then
 		-s directAccessGrantsEnabled=false \
 		-s serviceAccountsEnabled=false \
 		-s 'attributes={"pkce.code.challenge.method":"S256"}' \
-		-s 'redirectUris=["http://localhost:8081/*","http://127.0.0.1:8081/*"]' \
-		-s 'webOrigins=["http://localhost:8081","http://127.0.0.1:8081"]' \
+		-s 'redirectUris=["http://localhost:8081/*","http://127.0.0.1:8081/*","http://mail.rosalind.test/*"]' \
+		-s 'webOrigins=["http://localhost:8081","http://127.0.0.1:8081","http://mail.rosalind.test"]' \
 		-s 'defaultClientScopes=["basic","web-origins","acr","profile","email","stalwart-mail-audience","urn:ietf:params:oauth:scope:mail","mail:read","mail:send"]' >/dev/null
 	client_json=$(kcadm get clients -r rosalind -q clientId=bulwark-webmail --fields id)
 fi
@@ -83,9 +122,40 @@ kcadm update "clients/$client_id" -r rosalind \
 	-s directAccessGrantsEnabled=false \
 	-s serviceAccountsEnabled=false \
 	-s 'attributes={"pkce.code.challenge.method":"S256"}' \
-	-s 'redirectUris=["http://localhost:8081/*","http://127.0.0.1:8081/*"]' \
-	-s 'webOrigins=["http://localhost:8081","http://127.0.0.1:8081"]' \
+	-s 'redirectUris=["http://localhost:8081/*","http://127.0.0.1:8081/*","http://mail.rosalind.test/*"]' \
+	-s 'webOrigins=["http://localhost:8081","http://127.0.0.1:8081","http://mail.rosalind.test"]' \
 	-s 'defaultClientScopes=["basic","web-origins","acr","profile","email","stalwart-mail-audience","urn:ietf:params:oauth:scope:mail","mail:read","mail:send"]' >/dev/null
+ensure_email_verified_mapper "$client_id"
+
+web_json=$(kcadm get clients -r rosalind -q clientId=rosalind-web --fields id 2>/dev/null || true)
+if [[ "$web_json" == *'"id"'* ]]; then
+	web_id=$(printf '%s' "$web_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+	kcadm update "clients/$web_id" -r rosalind \
+		-s publicClient=true \
+		-s standardFlowEnabled=true \
+		-s directAccessGrantsEnabled=false \
+		-s serviceAccountsEnabled=false \
+		-s 'attributes={"pkce.code.challenge.method":"S256"}' \
+		-s 'redirectUris=["http://localhost:3000/*","http://127.0.0.1:3000/*","http://app.rosalind.test/*"]' \
+		-s 'webOrigins=["http://localhost:3000","http://127.0.0.1:3000","http://app.rosalind.test"]' \
+		-s 'defaultClientScopes=["basic","web-origins","acr","profile","roles","email","rosalind-audience","rosalind-control-audience"]' \
+		-s 'optionalClientScopes=["rag:query","retrieval:search"]' >/dev/null
+	ensure_email_verified_mapper "$web_id"
+	control_scope_id=$(kcadm get client-scopes -r rosalind \
+		--fields id,name 2>/dev/null |
+		python3 -c 'import json,sys
+try:
+    items = json.load(sys.stdin)
+except Exception:
+    items = []
+print(next((item["id"] for item in items if item.get("name") == "rosalind-control-audience"), ""))
+' 2>/dev/null || true)
+	if [[ -n "$control_scope_id" ]]; then
+		curl -fsS -o /dev/null -X PUT \
+			-H "Authorization: Bearer $admin_token" \
+			"${keycloak_http}/admin/realms/rosalind/clients/${web_id}/default-client-scopes/${control_scope_id}"
+	fi
+fi
 
 mail_test_json=$(kcadm get clients -r rosalind -q clientId=rosalind-mail-test --fields id 2>/dev/null || true)
 if [[ "$mail_test_json" == *'"id"'* ]]; then

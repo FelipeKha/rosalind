@@ -23,16 +23,26 @@ Bulwark secrets, then starts the rest of the stack:
 |---|---|
 | PostgreSQL (Rosalind) | `localhost:5432` |
 | SeaweedFS (Rosalind S3) | `localhost:8333` |
-| Keycloak | `auth.rosalind.test:8080` |
+| Keycloak | `http://auth.rosalind.test` (admin `auth.rosalind.test:8080`) |
+| Landing page | `http://rosalind.test` |
+| Onboarding app | `http://app.rosalind.test` |
 | Mail PostgreSQL | `localhost:5433` |
 | Mail SeaweedFS (S3) | `localhost:8334` |
 | Temporal | `localhost:7233` (UI `localhost:8233`) |
-| JMAP gateway | `localhost:8088` |
-| Bulwark webmail | `localhost:8081` |
+| JMAP gateway | `http://jmap.rosalind.test` |
+| Bulwark webmail | `http://mail.rosalind.test` |
 
-The browser-facing Keycloak host is `http://auth.rosalind.test:8080`. Add
-`127.0.0.1 auth.rosalind.test` to `/etc/hosts` (requires sudo) before using the
-browser; `just doctor` validates this and prints the line if it is missing.
+All browser-facing origins are `*.rosalind.test` and are served through the
+local Caddy dev edge on port 80. Add this line to `/etc/hosts` (requires sudo),
+then restart your browser:
+
+```text
+127.0.0.1 rosalind.test app.rosalind.test auth.rosalind.test mail.rosalind.test jmap.rosalind.test
+```
+
+`just doctor` validates the edge, Keycloak issuer, gateway, Bulwark and
+onboarding API, and prints the hosts line if it is missing. The Keycloak admin
+console remains available directly at `http://auth.rosalind.test:8080`.
 
 When you run recipes through `just`, the root `.env` file is loaded into the
 environment (see `set dotenv-load` in the `justfile`). This feeds both
@@ -42,12 +52,21 @@ picked up automatically. Already-exported shell variables take precedence.
 
 Mail environments are provisioned by the control-plane workflow (Temporal);
 there is no local CLI or PoC entrypoint. The worker creates one isolated
-Stalwart pod per user via the Docker socket. Open <http://localhost:8081>; it
-automatically redirects to the Keycloak login page (Keycloak is the only login
-method). New users click **Register** and choose a mailbox local part — the form
-appends `@rosalind.test` — plus first name, last name, and password. No external
-email is required. A control-plane reconciler provisions the chosen address after
-the first login. See [`jmap-gateway/`](jmap-gateway/) for the gateway and
+Stalwart pod per user via the Docker socket.
+
+- `http://rosalind.test` is the landing page (`rosalind-web/`).
+- `http://app.rosalind.test` is the separate onboarding app (`rosalind-app/`).
+  It reuses the public `rosalind-web` Keycloak client, calls the authenticated
+  control-plane onboarding API (`ensure`/`status`), and waits for readiness.
+- When the environment is `ready`, the app automatically redirects to
+  `http://mail.rosalind.test` (Bulwark) using the same Keycloak SSO session.
+
+New users click **Register** on the Keycloak page and choose a mailbox local
+part — the form appends `@rosalind.test` — plus first name, last name, and
+password. No external email is required. The onboarding API creates the control
+account/principal and starts `ProvisionMailEnvironmentWorkflow`; the app polls
+until the reconciler/workflow reports `ready`. See
+[`jmap-gateway/`](jmap-gateway/) for the gateway and
 [`docs/rosalind-docker-mvp-implementation-plan.md`](docs/rosalind-docker-mvp-implementation-plan.md)
 for the architecture. The legacy static mail stack (`email-server/`) has been
 retired.

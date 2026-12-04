@@ -1,0 +1,190 @@
+:root {
+  color-scheme: dark;
+  --bg: #0e0f0c;
+  --panel: #171811;
+  --panel-edge: #2b2d21;
+  --text: #f0efe6;
+  --muted: #a8aa99;
+  --accent: #d7f36a;
+  --accent-ink: #171a08;
+  --danger: #f07a72;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  background:
+    radial-gradient(circle at 18% 12%, rgba(215, 243, 106, 0.08), transparent 32rem),
+    var(--bg);
+  color: var(--text);
+  font-family:
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Helvetica,
+    Arial,
+    sans-serif;
+  line-height: 1.5;
+}
+
+.shell {
+  width: min(34rem, calc(100% - 2rem));
+  margin: 0 auto;
+  padding: 4rem 0 2rem;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 2rem;
+  letter-spacing: 0.08em;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 1.8rem;
+  height: 1.8rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.card {
+  padding: 2rem;
+  border: 1px solid var(--panel-edge);
+  border-radius: 1.25rem;
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+}
+
+h1 {
+  margin: 0 0 0.5rem;
+  font-size: clamp(1.6rem, 4vw, 2.1rem);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.eyebrow {
+  margin: 0 0 0.4rem;
+  color: var(--accent);
+  font-size: 0.78rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.lede {
+  margin: 0;
+  color: var(--muted);
+}
+
+.address {
+  word-break: break-word;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
+
+button {
+  border: 0;
+  border-radius: 999px;
+  padding: 0.8rem 1.2rem;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.secondary {
+  background: transparent;
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--panel-edge);
+}
+
+.steps {
+  display: grid;
+  gap: 0.55rem;
+  margin: 1.5rem 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+}
+
+.steps li {
+  position: relative;
+  padding-left: 1.75rem;
+}
+
+.steps li::before {
+  content: "";
+  position: absolute;
+  top: 0.3rem;
+  left: 0;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  border: 1px solid var(--panel-edge);
+}
+
+.steps li.done {
+  color: var(--text);
+}
+
+.steps li.done::before {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.steps li.active::before {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px rgba(215, 243, 106, 0.12);
+}
+
+.hint,
+.footnote {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.hint {
+  margin: 0;
+}
+
+.footnote {
+  margin: 1.25rem 0 0;
+  text-align: center;
+}
+
+.error {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--panel-edge));
+}
+
+.error .eyebrow,
+.error h1 {
+  color: var(--danger);
+}

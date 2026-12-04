@@ -105,9 +105,10 @@ def test_preferred_username_is_passed_as_mail_address() -> None:
         environments=FakeEnvironments(None),
     )
 
-    authenticator.authenticate("token")
+    principal = authenticator.authenticate("token")
 
     assert accounts.mail_address == "alice@rosalind.test"
+    assert principal.mail_address == "alice@rosalind.test"
 
 
 def test_missing_token_is_rejected() -> None:

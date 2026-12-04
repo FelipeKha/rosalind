@@ -125,5 +125,6 @@ if [[ -n "$BULWARK_VOLUME" && "$BULWARK_VOLUME" == *bulwark_data* ]]; then
 fi
 
 echo "Dev reset complete. Recreate services with:"
-echo "  docker compose up -d --build control-plane-worker jmap-gateway bulwark"
-echo "Then add '127.0.0.1 auth.rosalind.test' to /etc/hosts if you have not already."
+echo "  docker compose up -d --build control-plane-worker control-plane-api jmap-gateway bulwark caddy"
+echo "Then add this line to /etc/hosts if you have not already:"
+echo "  127.0.0.1 rosalind.test app.rosalind.test auth.rosalind.test mail.rosalind.test jmap.rosalind.test"
