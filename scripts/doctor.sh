@@ -74,6 +74,19 @@ else
 	err "onboarding API is not reachable at ${APP_URL}"
 fi
 
+adapter=""
+for _ in $(seq 1 5); do
+	if adapter=$(curl -fsS --max-time 5 "${APP_URL}/keycloak.js" 2>/dev/null); then
+		break
+	fi
+	sleep 1
+done
+if [[ -n "$adapter" && "$adapter" == *"Keycloak"* && "$adapter" != *"<!DOCTYPE html>"* ]]; then
+	ok "onboarding app serves the vendored Keycloak adapter"
+else
+	err "onboarding app is serving the SPA fallback instead of /keycloak.js"
+fi
+
 if curl -fsS --max-time 5 "${LANDING_URL}/" >/dev/null 2>&1; then
 	ok "landing page reachable at ${LANDING_URL}"
 else

@@ -1,3 +1,5 @@
+import Keycloak from "/keycloak.js";
+
 const STATUS_POLL_MS = 2000;
 
 const elements = {
@@ -16,6 +18,8 @@ const elements = {
   stepReady: document.getElementById("step-ready"),
 };
 
+class SessionExpiredError extends Error {}
+
 let config;
 let keycloak;
 let timer;
@@ -23,46 +27,32 @@ let busy = false;
 
 async function main() {
   try {
-    config = await fetch("/api/portal/config").then((response) => {
-      if (!response.ok) throw new Error("Could not load portal configuration");
-      return response.json();
+    config = await loadConfig();
+    keycloak = new Keycloak({
+      url: config.keycloak_url,
+      realm: config.keycloak_realm,
+      clientId: config.client_id,
     });
-    await loadKeycloak();
+    await keycloak.init({
+      pkceMethod: "S256",
+      checkLoginIframe: false,
+    });
     if (keycloak.authenticated) {
       await beginOnboarding();
     } else {
-      show(elements.signedOut);
+      showSignedOut();
     }
   } catch (error) {
     showError(error);
   }
 }
 
-function loadKeycloak() {
-  return new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = `${config.keycloak_url}/js/keycloak.js`;
-    script.async = true;
-    script.onload = async () => {
-      try {
-        keycloak = new Keycloak({
-          url: config.keycloak_url,
-          realm: config.keycloak_realm,
-          clientId: config.client_id,
-        });
-        await keycloak.init({
-          onLoad: "check-sso",
-          pkceMethod: "S256",
-          checkLoginIframe: false,
-        });
-        resolve();
-      } catch (error) {
-        reject(error);
-      }
-    };
-    script.onerror = () => reject(new Error("Could not load Keycloak"));
-    document.head.appendChild(script);
-  });
+async function loadConfig() {
+  const response = await fetch("/api/portal/config");
+  if (!response.ok) {
+    throw new Error("Could not load the sign-in configuration.");
+  }
+  return response.json();
 }
 
 function redirectUri() {
@@ -75,6 +65,11 @@ function show(section) {
   }
 }
 
+function showSignedOut() {
+  clearTimeout(timer);
+  show(elements.signedOut);
+}
+
 function showError(error) {
   clearTimeout(timer);
   elements.errorMessage.textContent =
@@ -82,8 +77,23 @@ function showError(error) {
   show(elements.error);
 }
 
+function handleError(error) {
+  if (error instanceof SessionExpiredError) {
+    showSignedOut();
+    return;
+  }
+  showError(error);
+}
+
 async function api(path, options = {}) {
-  await keycloak.updateToken(30);
+  if (!keycloak?.authenticated || !keycloak.token) {
+    throw new SessionExpiredError("Please sign in again.");
+  }
+  try {
+    await keycloak.updateToken(30);
+  } catch {
+    throw new SessionExpiredError("Your session expired. Please sign in again.");
+  }
   const response = await fetch(path, {
     ...options,
     headers: {
@@ -91,9 +101,12 @@ async function api(path, options = {}) {
       Authorization: `Bearer ${keycloak.token}`,
     },
   });
+  if (response.status === 401) {
+    throw new SessionExpiredError("Your session expired. Please sign in again.");
+  }
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(body.detail || "The request could not be completed");
+    throw new Error(body.detail || "The request could not be completed.");
   }
   return body;
 }
@@ -101,18 +114,24 @@ async function api(path, options = {}) {
 async function beginOnboarding() {
   show(elements.signedIn);
   elements.statusMessage.textContent = "Starting your account…";
-  elements.mailAddress.textContent = keycloak.tokenParsed?.preferred_username || "your mailbox";
+  elements.mailAddress.textContent =
+    keycloak.tokenParsed?.preferred_username || "your mailbox";
   setSteps("account");
-  await ensure();
-  poll();
+  if (await ensure()) {
+    poll();
+  }
 }
 
 async function ensure() {
-  if (busy) return;
+  if (busy) return false;
   busy = true;
   try {
     const status = await api("/api/mail/onboarding/ensure", { method: "POST" });
     render(status);
+    return true;
+  } catch (error) {
+    handleError(error);
+    return false;
   } finally {
     busy = false;
   }
@@ -121,8 +140,13 @@ async function ensure() {
 function setSteps(stage) {
   const order = ["account", "storage", "ready"];
   const index = order.indexOf(stage);
+  const stepElements = {
+    account: elements.stepAccount,
+    storage: elements.stepStorage,
+    ready: elements.stepReady,
+  };
   for (const [position, name] of order.entries()) {
-    const element = { account: elements.stepAccount, storage: elements.stepStorage, ready: elements.stepReady }[name];
+    const element = stepElements[name];
     element.classList.toggle("done", position < index || stage === "ready");
     element.classList.toggle("active", position === index && stage !== "ready");
   }
@@ -148,7 +172,8 @@ function render(status) {
     return;
   }
   setSteps(status.status === "requested" ? "account" : "storage");
-  elements.statusMessage.textContent = "Creating your private storage and mail service…";
+  elements.statusMessage.textContent =
+    "Creating your private storage and mail service…";
 }
 
 async function poll() {
@@ -159,21 +184,51 @@ async function poll() {
     if (status.ready || status.status === "failed") return;
     timer = setTimeout(poll, STATUS_POLL_MS);
   } catch (error) {
-    showError(error);
+    handleError(error);
   }
 }
 
-elements.signIn.addEventListener("click", () => keycloak.login({ redirectUri: redirectUri() }));
-elements.createAccount.addEventListener("click", () => keycloak.register({ redirectUri: redirectUri() }));
-elements.retry.addEventListener("click", async () => {
-  show(elements.signedIn);
+async function signIn() {
+  if (!keycloak) {
+    window.location.reload();
+    return;
+  }
+  await keycloak.login({ redirectUri: redirectUri() });
+}
+
+async function createAccount() {
+  if (!keycloak) {
+    window.location.reload();
+    return;
+  }
+  await keycloak.register({ redirectUri: redirectUri() });
+}
+
+async function signOut() {
+  clearTimeout(timer);
+  if (!keycloak?.authenticated) {
+    showSignedOut();
+    return;
+  }
   try {
-    await ensure();
+    await keycloak.logout({ redirectUri: redirectUri() });
+  } catch {
+    showSignedOut();
+  }
+}
+
+elements.signIn.addEventListener("click", signIn);
+elements.createAccount.addEventListener("click", createAccount);
+elements.retry.addEventListener("click", async () => {
+  if (!keycloak?.authenticated) {
+    showSignedOut();
+    return;
+  }
+  show(elements.signedIn);
+  if (await ensure()) {
     poll();
-  } catch (error) {
-    showError(error);
   }
 });
-elements.signOut.addEventListener("click", () => keycloak.logout({ redirectUri: redirectUri() }));
+elements.signOut.addEventListener("click", signOut);
 
 main();

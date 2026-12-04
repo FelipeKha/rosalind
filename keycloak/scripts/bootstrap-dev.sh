@@ -135,7 +135,7 @@ if [[ "$web_json" == *'"id"'* ]]; then
 		-s standardFlowEnabled=true \
 		-s directAccessGrantsEnabled=false \
 		-s serviceAccountsEnabled=false \
-		-s 'attributes={"pkce.code.challenge.method":"S256"}' \
+		-s 'attributes={"pkce.code.challenge.method":"S256","post.logout.redirect.uris":"http://app.rosalind.test/*"}' \
 		-s 'redirectUris=["http://localhost:3000/*","http://127.0.0.1:3000/*","http://app.rosalind.test/*"]' \
 		-s 'webOrigins=["http://localhost:3000","http://127.0.0.1:3000","http://app.rosalind.test"]' \
 		-s 'defaultClientScopes=["basic","web-origins","acr","profile","roles","email","rosalind-audience","rosalind-control-audience"]' \

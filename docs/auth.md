@@ -214,6 +214,26 @@ The portal token is **not** a JMAP token and is never passed to Bulwark.
 Bulwark performs its own SSO flow and receives a `stalwart-mail` audience token
 from the `bulwark-webmail` client.
 
+### Browser Keycloak adapter
+
+Keycloak 26 no longer serves the legacy `/js/keycloak.js` adapter. The
+onboarding app vendors the official `keycloak-js@26.2.5` package instead:
+
+- `rosalind-app/keycloak.js` (ES module, with `deprecations.js`);
+- `rosalind-app/keycloak.LICENSE.txt` (Apache-2.0);
+- loaded locally by the app module via `import Keycloak from "/keycloak.js"`.
+
+Do not point the app back at `http://auth.rosalind.test/js/keycloak.js`; that
+path returns 404 in Keycloak 26. `just doctor` checks that
+`http://app.rosalind.test/keycloak.js` is the adapter rather than the app's
+`index.html` fallback.
+
+Sign-in is explicit (**Sign in** / **Create account**); the app does not use
+silent `check-sso` or `login-required`. Sign-out performs a full Keycloak
+logout. The `rosalind-web` client carries
+`post.logout.redirect.uris=http://app.rosalind.test/*` so Keycloak returns the
+user to the app after logout.
+
 Rosalind owns `@rosalind.test` addresses, so the `email-verified` hardcoded
 claim mapper on `rosalind-web` and `bulwark-webmail` asserts
 `email_verified=true`. The stock `email` scope still maps the user's

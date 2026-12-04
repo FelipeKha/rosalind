@@ -58,6 +58,9 @@ Stalwart pod per user via the Docker socket.
 - `http://app.rosalind.test` is the separate onboarding app (`rosalind-app/`).
   It reuses the public `rosalind-web` Keycloak client, calls the authenticated
   control-plane onboarding API (`ensure`/`status`), and waits for readiness.
+  Sign-in is explicit (no silent SSO redirect) and sign-out performs a full
+  Keycloak logout. The app vendors `keycloak-js@26.2.5`; Keycloak 26 no longer
+  serves `/js/keycloak.js`.
 - When the environment is `ready`, the app automatically redirects to
   `http://mail.rosalind.test` (Bulwark) using the same Keycloak SSO session.
 
