@@ -19,6 +19,7 @@ from temporalio.client import (
 )
 from temporalio.worker import Worker
 
+from rosalind_control_plane.composition import build_mail_provisioning_service
 from rosalind_control_plane.config import settings
 from rosalind_control_plane.logging import configure_logging
 from rosalind_control_plane.orchestration.activities import (
@@ -26,6 +27,7 @@ from rosalind_control_plane.orchestration.activities import (
     list_mail_signups,
     migrate_environment,
     provision_mail_environment,
+    reconnect_ready_mail_routes,
     resume_mail_environment,
     suspend_mail_environment,
 )
@@ -69,12 +71,23 @@ async def _ensure_reconcile_schedule(client: Client) -> None:
         logger.info("reconcile_schedule_exists")
 
 
+async def _reconnect_ready_routes_on_startup() -> None:
+    try:
+        count = await asyncio.to_thread(
+            lambda: build_mail_provisioning_service().reconnect_ready_routes()
+        )
+        logger.info("startup_mail_routes_reconnected", extra={"count": count})
+    except Exception:
+        logger.exception("startup_mail_route_reconcile_failed")
+
+
 async def run_worker() -> None:
     client = await Client.connect(
         settings.temporal_address,
         namespace=settings.temporal_namespace,
     )
     await _ensure_reconcile_schedule(client)
+    await _reconnect_ready_routes_on_startup()
     with ThreadPoolExecutor(max_workers=8) as executor:
         worker = Worker(
             client,
@@ -95,6 +108,7 @@ async def run_worker() -> None:
                 resume_mail_environment,
                 delete_mail_environment,
                 list_mail_signups,
+                reconnect_ready_mail_routes,
             ],
             activity_executor=executor,
         )

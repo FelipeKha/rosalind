@@ -82,6 +82,17 @@ class ControlMailEnvironmentRegistry:
             ).first()
             return None if row is None else _to_domain(row)
 
+    def list_ready(self) -> tuple[MailEnvironment, ...]:
+        with Session(self._engine) as session:
+            rows = session.scalars(
+                select(MailEnvironmentRow)
+                .where(
+                    MailEnvironmentRow.status == MailEnvironmentStatus.READY.value,
+                )
+                .order_by(MailEnvironmentRow.created_at)
+            ).all()
+            return tuple(_to_domain(row) for row in rows)
+
     def get_by_operation_id(
         self, provisioning_operation_id: str
     ) -> MailEnvironment | None:

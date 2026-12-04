@@ -114,17 +114,20 @@ def create_app(
         route = _route(request)
         headers = _upstream_headers(request, config)
         url = f"{route.endpoint.rstrip('/')}{path}"
-        response = await _upstream(request).request(
-            method="GET", url=url, headers=headers
-        )
-        # Stalwart redirects ``/.well-known/jmap`` to ``/jmap/session``. Follow
-        # it server-side so the browser only ever sees gateway URLs.
-        if response.status_code in _REDIRECTS:
-            location = response.headers.get("location")
-            if location:
-                response = await _upstream(request).request(
-                    method="GET", url=urljoin(url, location), headers=headers
-                )
+        try:
+            response = await _upstream(request).request(
+                method="GET", url=url, headers=headers
+            )
+            # Stalwart redirects ``/.well-known/jmap`` to ``/jmap/session``.
+            # Follow it server-side so the browser only ever sees gateway URLs.
+            if response.status_code in _REDIRECTS:
+                location = response.headers.get("location")
+                if location:
+                    response = await _upstream(request).request(
+                        method="GET", url=urljoin(url, location), headers=headers
+                    )
+        except httpx.HTTPError as exc:
+            raise _upstream_unavailable(request, exc) from exc
         if response.status_code in _REDIRECTS:
             out = response_headers(response.headers)
             location = out.get("location")
@@ -164,13 +167,16 @@ def create_app(
         config = _config(request)
         route = _route(request)
         body = await _body(request, config)
-        response = await _upstream(request).request(
-            method="POST",
-            url=f"{route.endpoint.rstrip('/')}/jmap/",
-            headers=_upstream_headers(request, config),
-            content=body,
-            params=dict(request.query_params),
-        )
+        try:
+            response = await _upstream(request).request(
+                method="POST",
+                url=f"{route.endpoint.rstrip('/')}/jmap/",
+                headers=_upstream_headers(request, config),
+                content=body,
+                params=dict(request.query_params),
+            )
+        except httpx.HTTPError as exc:
+            raise _upstream_unavailable(request, exc) from exc
         return Response(
             content=response.content,
             status_code=response.status_code,
@@ -193,13 +199,16 @@ def create_app(
         config = _config(request)
         route = _route(request)
         body = await _body(request, config)
-        response = await _upstream(request).request(
-            method=request.method,
-            url=f"{route.endpoint.rstrip('/')}/jmap/{path}",
-            headers=_upstream_headers(request, config),
-            content=body,
-            params=dict(request.query_params),
-        )
+        try:
+            response = await _upstream(request).request(
+                method=request.method,
+                url=f"{route.endpoint.rstrip('/')}/jmap/{path}",
+                headers=_upstream_headers(request, config),
+                content=body,
+                params=dict(request.query_params),
+            )
+        except httpx.HTTPError as exc:
+            raise _upstream_unavailable(request, exc) from exc
         return Response(
             content=response.content,
             status_code=response.status_code,
@@ -209,12 +218,15 @@ def create_app(
     async def _forward_stream(request: Request, path: str) -> Response:
         config = _config(request)
         route = _route(request)
-        response = await _upstream(request).stream(
-            method="GET",
-            url=f"{route.endpoint.rstrip('/')}/jmap/{path}",
-            headers=_upstream_headers(request, config),
-            params=dict(request.query_params),
-        )
+        try:
+            response = await _upstream(request).stream(
+                method="GET",
+                url=f"{route.endpoint.rstrip('/')}/jmap/{path}",
+                headers=_upstream_headers(request, config),
+                params=dict(request.query_params),
+            )
+        except httpx.HTTPError as exc:
+            raise _upstream_unavailable(request, exc) from exc
 
         async def body() -> AsyncIterator[bytes]:
             try:
@@ -230,6 +242,21 @@ def create_app(
         )
 
     return app
+
+
+def _upstream_unavailable(request: Request, exc: httpx.HTTPError) -> HTTPException:
+    logger.warning(
+        "upstream_unavailable",
+        extra={
+            "path": request.url.path,
+            "error": type(exc).__name__,
+        },
+    )
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Mail environment is temporarily unreachable",
+        headers={"Retry-After": "5"},
+    )
 
 
 def _config(request: Request) -> Settings:

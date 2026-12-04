@@ -60,6 +60,9 @@ class MailEnvironmentRegistry(Protocol):
     def find_live_for_account(self, account_id: uuid.UUID) -> MailEnvironment | None:
         """Return the account's non-deleted environment, if any."""
 
+    def list_ready(self) -> tuple[MailEnvironment, ...]:
+        """Return environments whose lifecycle state is ``ready``."""
+
     def get_by_operation_id(
         self, provisioning_operation_id: str
     ) -> MailEnvironment | None:

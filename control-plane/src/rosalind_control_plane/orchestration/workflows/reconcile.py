@@ -11,6 +11,9 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from rosalind_control_plane.orchestration.contracts import MailProvisionInput
 
 with workflow.unsafe.imports_passed_through():
+    from rosalind_control_plane.orchestration.activities.mail import (
+        reconnect_ready_mail_routes,
+    )
     from rosalind_control_plane.orchestration.activities.signups import (
         list_mail_signups,
     )
@@ -30,6 +33,13 @@ _RETRY = RetryPolicy(
 class ReconcileMailEnvironmentsWorkflow:
     @workflow.run
     async def run(self) -> int:
+        reconnected = await workflow.execute_activity(
+            reconnect_ready_mail_routes,
+            start_to_close_timeout=_ACTIVITY_TIMEOUT,
+            retry_policy=_RETRY,
+        )
+        workflow.logger.info("mail_routes_reconciled count=%d", reconnected)
+
         requests = await workflow.execute_activity(
             list_mail_signups,
             start_to_close_timeout=_ACTIVITY_TIMEOUT,

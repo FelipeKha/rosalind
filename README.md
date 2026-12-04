@@ -69,7 +69,10 @@ picked up automatically. Already-exported shell variables take precedence.
 
 Mail environments are provisioned by the control-plane workflow (Temporal);
 there is no local CLI or PoC entrypoint. The worker creates one isolated
-Stalwart pod per user via the Docker socket.
+Stalwart pod per user via the Docker socket. On startup and on every reconcile
+interval it also reattaches the shared JMAP gateway to each **ready**
+environment network, so recreating the gateway/Caddy does not leave an existing
+mailbox unreachable.
 
 - `https://rosalind.test` is the landing page (`rosalind-web/`).
 - `https://app.rosalind.test` is the separate onboarding app (`rosalind-app/`).

@@ -74,6 +74,13 @@ class FakeRegistry:
             None,
         )
 
+    def list_ready(self) -> tuple[MailEnvironment, ...]:
+        return tuple(
+            environment
+            for environment in self.environments.values()
+            if environment.status is MailEnvironmentStatus.READY
+        )
+
     def get_by_operation_id(
         self, provisioning_operation_id: str
     ) -> MailEnvironment | None:
@@ -295,6 +302,85 @@ def test_provision_retry_is_idempotent_once_ready() -> None:
         ("connect-network", "rosalind-jmap-gateway", network),
     ]
     assert persistence.provisioned == [first.environment_id]
+
+
+def test_ensure_route_ignores_non_ready_environment() -> None:
+    service, _, _, runtime = _service()
+    environment = MailEnvironment(
+        environment_id=uuid.uuid4(),
+        account_id=uuid.uuid4(),
+        status=MailEnvironmentStatus.REQUESTED,
+    )
+
+    service.ensure_route(environment)
+
+    assert runtime.calls == []
+
+
+def test_reconnect_ready_routes_reattaches_every_ready_environment() -> None:
+    service, _, _, runtime = _service()
+    first = service.provision(_request())
+    second_request = MailProvisioningRequest(
+        account_id=uuid.uuid4(),
+        operation_id="provision:account-2",
+        identity=StalwartIdentity(
+            domain="rosalind.test",
+            username="user-2",
+            issuer_url="https://issuer.example",
+            audience="stalwart-mail",
+        ),
+    )
+    second = service.provision(second_request)
+    runtime.calls.clear()
+
+    count = service.reconnect_ready_routes()
+
+    assert count == 2
+    for environment in (first, second):
+        network = "rosalind-mail-" + environment.environment_id.hex + "-net"
+        assert ("network", network) in runtime.calls
+        assert (
+            "connect-network",
+            "rosalind-jmap-gateway",
+            network,
+        ) in runtime.calls
+
+
+def test_reconnect_ready_routes_continues_after_one_failure() -> None:
+    class FlakyRuntime(FakeRuntime):
+        def connect_network(self, container_ref: str, network_name: str) -> None:
+            self.calls.append(("connect-network", container_ref, network_name))
+            if network_name.endswith("0-net"):
+                raise RuntimeError("network attach failed")
+
+    registry = FakeRegistry()
+    first = MailEnvironment(
+        environment_id=uuid.UUID(int=0),
+        account_id=uuid.uuid4(),
+        status=MailEnvironmentStatus.READY,
+    )
+    second = MailEnvironment(
+        environment_id=uuid.UUID(int=1),
+        account_id=uuid.uuid4(),
+        status=MailEnvironmentStatus.READY,
+    )
+    registry.environments[first.environment_id] = first
+    registry.environments[second.environment_id] = second
+    service, _, _, runtime = _service(registry=registry, runtime=FlakyRuntime())
+
+    count = service.reconnect_ready_routes()
+
+    assert count == 1
+    assert (
+        "connect-network",
+        "rosalind-jmap-gateway",
+        "rosalind-mail-" + first.environment_id.hex + "-net",
+    ) in runtime.calls
+    assert (
+        "connect-network",
+        "rosalind-jmap-gateway",
+        "rosalind-mail-" + second.environment_id.hex + "-net",
+    ) in runtime.calls
 
 
 def test_provision_failure_marks_environment_failed() -> None:

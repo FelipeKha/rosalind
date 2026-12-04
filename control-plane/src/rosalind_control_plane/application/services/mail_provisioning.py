@@ -7,6 +7,7 @@ through ports and keeps lifecycle transitions in the domain layer.
 
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 from collections.abc import Callable, Mapping
@@ -41,6 +42,8 @@ __all__ = [
     "MailProvisioningRequest",
     "MailProvisioningService",
 ]
+
+logger = logging.getLogger("rosalind.control_plane.mail_provisioning")
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +105,31 @@ class MailProvisioningService:
         self._clock = clock
         self._sleep = sleep
 
+    def ensure_route(self, environment: MailEnvironment) -> None:
+        """Re-assert the gateway attachment for a ready environment."""
+        if environment.status is not MailEnvironmentStatus.READY:
+            return
+        names = _Names(self._prefix, environment.environment_id)
+        self._runtime.ensure_network(names.network)
+        self._runtime.connect_network(self._gateway_container, names.network)
+
+    def reconnect_ready_routes(self) -> int:
+        """Reattach the gateway to every ready environment network."""
+        reconnected = 0
+        for environment in self._registry.list_ready():
+            try:
+                self.ensure_route(environment)
+                reconnected += 1
+            except Exception as exc:
+                logger.warning(
+                    "mail_route_reconnect_failed",
+                    extra={
+                        "environment_id": str(environment.environment_id),
+                        "error": type(exc).__name__,
+                    },
+                )
+        return reconnected
+
     def provision(self, request: MailProvisioningRequest) -> MailEnvironment:
         environment = self._registry.create(
             account_id=request.account_id,
@@ -111,8 +139,7 @@ class MailProvisioningService:
         if environment.status is MailEnvironmentStatus.READY:
             # Re-assert routing: a gateway restart/redeploy drops its dynamic
             # network attachments even though the environment stays ready.
-            self._runtime.ensure_network(names.network)
-            self._runtime.connect_network(self._gateway_container, names.network)
+            self.ensure_route(environment)
             return environment
         if environment.status is not MailEnvironmentStatus.PROVISIONING:
             validate_transition(environment.status, MailEnvironmentStatus.PROVISIONING)

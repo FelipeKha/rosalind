@@ -7,6 +7,8 @@ outcomes; unexpected errors propagate so Temporal can retry.
 
 from __future__ import annotations
 
+import logging
+
 from temporalio import activity
 
 from rosalind_control_plane.application.ports.stalwart import StalwartIdentity
@@ -24,9 +26,21 @@ from rosalind_control_plane.orchestration.contracts import (
 __all__ = [
     "delete_mail_environment",
     "provision_mail_environment",
+    "reconnect_ready_mail_routes",
     "resume_mail_environment",
     "suspend_mail_environment",
 ]
+
+logger = logging.getLogger("rosalind.control_plane.activities.mail")
+
+
+@activity.defn
+def reconnect_ready_mail_routes() -> int:
+    """Reattach the shared gateway to every ready environment network."""
+    service = build_mail_provisioning_service()
+    count = service.reconnect_ready_routes()
+    logger.info("mail_routes_reconnected", extra={"count": count})
+    return count
 
 
 @activity.defn

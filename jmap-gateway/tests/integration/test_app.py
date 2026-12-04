@@ -159,6 +159,29 @@ def test_non_ready_environment_fails_closed() -> None:
     assert response.headers["retry-after"] == "5"
 
 
+def test_upstream_connect_error_returns_cors_503() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route", request=request)
+
+    upstream = UpstreamProxy(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    app = create_app(_settings(), resolver=FakeResolver(), upstream=upstream)
+    with TestClient(app) as client:
+        response = client.get(
+            "/.well-known/jmap",
+            headers={
+                "Authorization": "Bearer good",
+                "Origin": "https://mail.rosalind.test",
+            },
+        )
+
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "5"
+    assert (
+        response.headers["access-control-allow-origin"] == "https://mail.rosalind.test"
+    )
+    assert response.json()["detail"] == ("Mail environment is temporarily unreachable")
+
+
 def test_api_post_is_forwarded() -> None:
     resolver = FakeResolver()
     calls: list[httpx.Request] = []

@@ -129,6 +129,32 @@ def test_delete_releases_the_live_slot() -> None:
         assert second.environment_id != first.environment_id
 
 
+def test_list_ready_returns_only_ready_environments() -> None:
+    from testcontainers.community.postgres import PostgresContainer
+
+    with PostgresContainer("postgres:16", driver="psycopg") as postgres:
+        url = postgres.get_connection_url()
+        _apply_control_migrations(url)
+        ready_account = _account(url, "subject-ready")
+        requested_account = _account(url, "subject-requested")
+        registry = ControlMailEnvironmentRegistry(url)
+
+        ready = registry.create(
+            account_id=ready_account, provisioning_operation_id="op-ready"
+        )
+        registry.update_status(ready.environment_id, MailEnvironmentStatus.PROVISIONING)
+        registry.update_status(ready.environment_id, MailEnvironmentStatus.READY)
+        registry.create(
+            account_id=requested_account, provisioning_operation_id="op-requested"
+        )
+
+        environments = registry.list_ready()
+
+        assert [environment.environment_id for environment in environments] == [
+            ready.environment_id
+        ]
+
+
 def test_details_readiness_and_status_round_trip() -> None:
     from testcontainers.community.postgres import PostgresContainer
 
