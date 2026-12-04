@@ -1,6 +1,8 @@
 {
   "realm": "rosalind",
   "enabled": true,
+  "sslRequired": "none",
+  "eventsEnabled": true,
   "registrationAllowed": true,
   "registrationEmailAsUsername": true,
   "editUsernameAllowed": false,

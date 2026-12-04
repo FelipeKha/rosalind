@@ -101,7 +101,7 @@ services:
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
-      KC_HOSTNAME: ${KEYCLOAK_HOSTNAME:-http://host.docker.internal:8080}
+      KC_HOSTNAME: ${KEYCLOAK_HOSTNAME:-http://auth.rosalind.test:8080}
       KC_HOSTNAME_STRICT: "false"
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://keycloak-db:5432/${KEYCLOAK_DB_NAME:-keycloak}
@@ -228,8 +228,9 @@ services:
     restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"
+      - "auth.rosalind.test:host-gateway"
     environment:
-      ROSALIND_JMAP_ISSUER: ${ROSALIND_JMAP_ISSUER:-http://host.docker.internal:8080/realms/rosalind}
+      ROSALIND_JMAP_ISSUER: ${ROSALIND_JMAP_ISSUER:-http://auth.rosalind.test:8080/realms/rosalind}
       ROSALIND_JMAP_AUDIENCE: ${ROSALIND_JMAP_AUDIENCE:-stalwart-mail}
       ROSALIND_JMAP_CONTROL_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/rosalind_control
       ROSALIND_JMAP_PUBLIC_URL: ${ROSALIND_JMAP_PUBLIC_URL:-http://localhost:8088}
@@ -263,6 +264,7 @@ services:
     restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"
+      - "auth.rosalind.test:host-gateway"
     ports:
       - "127.0.0.1:${BULWARK_PORT:-8081}:3000"
     env_file:
@@ -274,7 +276,7 @@ services:
       # validated token. Bulwark never holds a per-user server list.
       JMAP_SERVER_URL: http://rosalind-jmap-gateway:8088
       JMAP_SERVERS: >-
-        [{"id":"rosalind","label":"Rosalind Mail","url":"http://localhost:8088","internalUrl":"http://rosalind-jmap-gateway:8088","domains":["rosalind.test"],"oauth":{"issuerUrl":"http://host.docker.internal:8080/realms/rosalind"}}]
+        [{"id":"rosalind","label":"Rosalind Mail","url":"http://localhost:8088","internalUrl":"http://rosalind-jmap-gateway:8088","domains":["rosalind.test"],"oauth":{"issuerUrl":"http://auth.rosalind.test:8080/realms/rosalind"}}]
       JMAP_SERVER_AUTO_PICK_BY_DOMAIN: "false"
       OAUTH_ENABLED: "true"
       # Keycloak is the only login method: hide Bulwark's password form and
@@ -282,8 +284,8 @@ services:
       OAUTH_ONLY: "true"
       AUTO_SSO_ENABLED: "true"
       OAUTH_CLIENT_ID: bulwark-webmail
-      OAUTH_ISSUER_URL: http://host.docker.internal:8080/realms/rosalind
-      OAUTH_AUTHORIZE_URL: http://localhost:8080/realms/rosalind/protocol/openid-connect/auth
+      OAUTH_ISSUER_URL: http://auth.rosalind.test:8080/realms/rosalind
+      OAUTH_AUTHORIZE_URL: http://auth.rosalind.test:8080/realms/rosalind/protocol/openid-connect/auth
       # The IdP logout URL may not be host-resolvable; local sign-out only
       # revokes Bulwark's own tokens.
       OAUTH_END_SESSION: "false"

@@ -15,7 +15,10 @@ per-user Stalwart endpoint or a tenant list.
 |---|---|
 | Browser JMAP URL | `http://localhost:8088` |
 | Bulwark server JMAP URL | `http://rosalind-jmap-gateway:8088` |
-| OAuth issuer | Keycloak realm `rosalind` |
+| OAuth issuer | `http://auth.rosalind.test:8080/realms/rosalind` |
+
+The Keycloak dev host is `auth.rosalind.test`; add `127.0.0.1 auth.rosalind.test`
+to `/etc/hosts` before using the browser.
 
 The gateway validates the Keycloak token (audience `stalwart-mail`), maps
 `(iss, sub)` to the account's **ready** mail environment, and proxies JMAP. It

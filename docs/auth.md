@@ -174,6 +174,12 @@ start with it off in a production environment.
 
 ## Keycloak realm and docker-compose
 
+The local mail stack uses `http://auth.rosalind.test:8080` as the single
+browser and container Keycloak host. Add `127.0.0.1 auth.rosalind.test` to
+`/etc/hosts`; `just doctor` validates it. Dev runs with `sslRequired=none` and
+Keycloak registration events enabled (`REGISTER`/`REGISTER_ERROR`); production
+must use HTTPS and disable the dev event logging.
+
 The realm and clients are imported from `keycloak/rosalind-realm.json` on
 container start (`start-dev --import-realm`), so no manual admin-console setup
 is required. Keycloak persists realms, users, and sessions to a dedicated

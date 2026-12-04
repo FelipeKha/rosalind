@@ -18,7 +18,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    issuer: str = "http://host.docker.internal:8080/realms/rosalind"
+    issuer: str = "http://auth.rosalind.test:8080/realms/rosalind"
     audience: str = "stalwart-mail"
     jwks_url: str | None = None
     control_database_url: str = (

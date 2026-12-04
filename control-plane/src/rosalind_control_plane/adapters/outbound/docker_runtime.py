@@ -103,7 +103,10 @@ class DockerRuntimeProvisioner:
                 "volumes": volumes,
                 "network": spec.network_name,
                 "restart_policy": {"Name": "unless-stopped"},
-                "extra_hosts": {"host.docker.internal": "host-gateway"},
+                "extra_hosts": {
+                    "host.docker.internal": "host-gateway",
+                    "auth.rosalind.test": "host-gateway",
+                },
             }
             if spec.memory_limit is not None:
                 options["mem_limit"] = spec.memory_limit

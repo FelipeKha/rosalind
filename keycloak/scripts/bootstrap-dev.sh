@@ -49,7 +49,9 @@ curl -fsS -o /dev/null -X PUT \
 	--data @keycloak/user-profile.json \
 	"$keycloak_http/admin/realms/rosalind/users/profile"
 kcadm update realms/rosalind -s loginTheme=rosalind >/dev/null
-echo "Keycloak user profile and login theme applied"
+kcadm update realms/rosalind -s sslRequired=none >/dev/null
+kcadm update events/config -r rosalind -s eventsEnabled=true >/dev/null
+echo "Keycloak user profile, login theme, dev SSL and event logging applied"
 
 secret="${BULWARK_OAUTH_CLIENT_SECRET:-}"
 if [[ -z "$secret" ]]; then

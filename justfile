@@ -21,10 +21,25 @@ up:
     docker compose up -d --wait postgres seaweedfs keycloak-db keycloak mail-postgres mail-seaweedfs temporal-postgres temporal temporal-ui
     ./keycloak/scripts/bootstrap-dev.sh
     docker compose up -d
+    @./scripts/doctor.sh || true
+
+# Diagnose the local stack (Keycloak host, gateway, Bulwark)
+doctor:
+    ./scripts/doctor.sh
 
 # Configure Keycloak clients and write the Bulwark OAuth/session secrets.
 keycloak-bootstrap:
     ./keycloak/scripts/bootstrap-dev.sh
+
+# Show recent Keycloak registration errors (dev)
+keycloak-events:
+    docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080 --realm master --user "${KEYCLOAK_ADMIN_USER:-admin}" --password "${KEYCLOAK_ADMIN_PASSWORD:-admin}" >/dev/null
+    docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh get events -r rosalind -q type=REGISTER_ERROR --fields type,error,time,clientId,userId
+
+# DESTRUCTIVE: reset all dev mail environments, control identities, Keycloak
+# users and Bulwark sessions. Rosalind raw-data volumes are preserved.
+reset-dev *ARGS:
+    ./scripts/reset-dev.sh {{ARGS}}
 
 down:
     docker compose down

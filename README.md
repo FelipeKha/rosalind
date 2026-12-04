@@ -23,12 +23,16 @@ Bulwark secrets, then starts the rest of the stack:
 |---|---|
 | PostgreSQL (Rosalind) | `localhost:5432` |
 | SeaweedFS (Rosalind S3) | `localhost:8333` |
-| Keycloak | `localhost:8080` |
+| Keycloak | `auth.rosalind.test:8080` |
 | Mail PostgreSQL | `localhost:5433` |
 | Mail SeaweedFS (S3) | `localhost:8334` |
 | Temporal | `localhost:7233` (UI `localhost:8233`) |
 | JMAP gateway | `localhost:8088` |
 | Bulwark webmail | `localhost:8081` |
+
+The browser-facing Keycloak host is `http://auth.rosalind.test:8080`. Add
+`127.0.0.1 auth.rosalind.test` to `/etc/hosts` (requires sudo) before using the
+browser; `just doctor` validates this and prints the line if it is missing.
 
 When you run recipes through `just`, the root `.env` file is loaded into the
 environment (see `set dotenv-load` in the `justfile`). This feeds both
