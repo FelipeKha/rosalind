@@ -273,6 +273,10 @@ services:
         [{"id":"rosalind","label":"Rosalind Mail","url":"http://localhost:8088","internalUrl":"http://rosalind-jmap-gateway:8088","domains":["rosalind.test"],"oauth":{"issuerUrl":"http://host.docker.internal:8080/realms/rosalind"}}]
       JMAP_SERVER_AUTO_PICK_BY_DOMAIN: "false"
       OAUTH_ENABLED: "true"
+      # Keycloak is the only login method: hide Bulwark's password form and
+      # start the OAuth flow automatically on the login page.
+      OAUTH_ONLY: "true"
+      AUTO_SSO_ENABLED: "true"
       OAUTH_CLIENT_ID: bulwark-webmail
       OAUTH_ISSUER_URL: http://host.docker.internal:8080/realms/rosalind
       OAUTH_AUTHORIZE_URL: http://localhost:8080/realms/rosalind/protocol/openid-connect/auth

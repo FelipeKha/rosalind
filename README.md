@@ -38,8 +38,10 @@ picked up automatically. Already-exported shell variables take precedence.
 
 Mail environments are provisioned by the control-plane workflow (Temporal);
 there is no local CLI or PoC entrypoint. The worker creates one isolated
-Stalwart pod per user via the Docker socket. Open <http://localhost:8081> and
-sign in through Keycloak. See [`jmap-gateway/`](jmap-gateway/) for the gateway and
+Stalwart pod per user via the Docker socket. Open <http://localhost:8081>; it
+automatically redirects to the Keycloak login page (Keycloak is the only login
+method, and new users click **Register** there). See
+[`jmap-gateway/`](jmap-gateway/) for the gateway and
 [`docs/rosalind-docker-mvp-implementation-plan.md`](docs/rosalind-docker-mvp-implementation-plan.md)
 for the architecture. The legacy static mail stack (`email-server/`) has been
 retired.

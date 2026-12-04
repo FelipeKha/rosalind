@@ -57,6 +57,20 @@ def check_gateway(gateway_url: str) -> None:
             raise RuntimeError(f"gateway health returned {response.status}")
 
 
+def check_login_config(base_url: str) -> None:
+    config = get_json(f"{base_url}/api/config")
+    if config.get("oauthOnly") is not True:
+        raise RuntimeError("Bulwark is not in OAuth-only mode")
+    if config.get("autoSsoEnabled") is not True:
+        raise RuntimeError("Bulwark auto-SSO is not enabled")
+    servers = config.get("jmapServers")
+    if not isinstance(servers, list) or len(servers) != 1:
+        raise RuntimeError(f"expected one JMAP server, got {servers!r}")
+    server = servers[0]
+    if not isinstance(server, dict) or server.get("id") != SERVER_ID:
+        raise RuntimeError(f"unexpected JMAP server entry: {server!r}")
+
+
 def check_oauth_metadata(base_url: str, server_id: str) -> None:
     metadata = get_json(f"{base_url}/api/auth/oauth/metadata?server_id={server_id}")
     issuer = metadata.get("issuer", "")
@@ -111,6 +125,9 @@ def main() -> int:
 
     print("Checking JMAP gateway health...")
     check_gateway(gateway_url)
+
+    print("Checking OAuth-only auto-SSO config...")
+    check_login_config(base_url)
 
     print(f"Checking OAuth metadata for {SERVER_ID}...")
     check_oauth_metadata(base_url, SERVER_ID)

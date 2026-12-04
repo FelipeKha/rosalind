@@ -23,6 +23,11 @@ rewrites session/API/upload/download URLs to the gateway origin, so private
 Stalwart endpoints and per-user inventory never reach the browser. Unknown,
 suspended, or not-ready environments fail closed.
 
+Keycloak is the **only** login method: Bulwark runs with `OAUTH_ONLY=true` and
+`AUTO_SSO_ENABLED=true`, so opening the webmail immediately starts the OAuth
+flow and lands on the Keycloak login page. There is no Bulwark password form;
+new users click **Register** on the Keycloak page.
+
 ## Quick start
 
 Bulwark runs from the root compose stack. From the repository root:
