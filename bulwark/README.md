@@ -15,7 +15,7 @@ per-user Stalwart endpoint or a tenant list.
 |---|---|
 | Browser webmail URL | `https://mail.rosalind.test` |
 | Browser JMAP URL | `https://jmap.rosalind.test` |
-| Bulwark server JMAP URL | `http://rosalind-jmap-gateway:8088` |
+| Bulwark server JMAP URL | `https://jmap.rosalind.test` (via `extra_hosts: jmap.rosalind.test:host-gateway`) |
 | OAuth issuer | `https://auth.rosalind.test/realms/rosalind` |
 
 All browser-facing origins live under `*.rosalind.test` behind the Caddy dev

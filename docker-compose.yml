@@ -319,6 +319,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
       - "auth.rosalind.test:host-gateway"
+      - "jmap.rosalind.test:host-gateway"
     ports:
       - "127.0.0.1:${BULWARK_PORT:-8081}:3000"
     env_file:
@@ -328,9 +329,9 @@ services:
       APP_NAME: Rosalind Mail
       # One shared gateway resolves the caller's Stalwart environment from the
       # validated token. Bulwark never holds a per-user server list.
-      JMAP_SERVER_URL: http://rosalind-jmap-gateway:8088
+      JMAP_SERVER_URL: https://jmap.rosalind.test
       JMAP_SERVERS: >-
-        [{"id":"rosalind","label":"Rosalind Mail","url":"https://jmap.rosalind.test","internalUrl":"http://rosalind-jmap-gateway:8088","domains":["rosalind.test"],"oauth":{"issuerUrl":"https://auth.rosalind.test/realms/rosalind"}}]
+        [{"id":"rosalind","label":"Rosalind Mail","url":"https://jmap.rosalind.test","internalUrl":"https://jmap.rosalind.test","domains":["rosalind.test"],"oauth":{"issuerUrl":"https://auth.rosalind.test/realms/rosalind"}}]
       JMAP_SERVER_AUTO_PICK_BY_DOMAIN: "false"
       OAUTH_ENABLED: "true"
       # Keycloak is the only login method: hide Bulwark's password form and
