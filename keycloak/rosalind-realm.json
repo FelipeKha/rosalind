@@ -46,17 +46,19 @@
       "serviceAccountsEnabled": false,
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "http://app.rosalind.test/*"
+        "post.logout.redirect.uris": "https://app.rosalind.test/*"
       },
       "redirectUris": [
         "http://localhost:3000/*",
         "http://127.0.0.1:3000/*",
-        "http://app.rosalind.test/*"
+        "http://app.rosalind.test/*",
+        "https://app.rosalind.test/*"
       ],
       "webOrigins": [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
-        "http://app.rosalind.test"
+        "http://app.rosalind.test",
+        "https://app.rosalind.test"
       ],
       "defaultClientScopes": [
         "basic",
@@ -155,12 +157,14 @@
       "redirectUris": [
         "http://localhost:8081/*",
         "http://127.0.0.1:8081/*",
-        "http://mail.rosalind.test/*"
+        "http://mail.rosalind.test/*",
+        "https://mail.rosalind.test/*"
       ],
       "webOrigins": [
         "http://localhost:8081",
         "http://127.0.0.1:8081",
-        "http://mail.rosalind.test"
+        "http://mail.rosalind.test",
+        "https://mail.rosalind.test"
       ],
       "defaultClientScopes": [
         "basic",

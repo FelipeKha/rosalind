@@ -72,4 +72,5 @@ def build_mail_provisioning_service(
         readiness_timeout_seconds=config.mail_readiness_timeout_seconds,
         readiness_poll_seconds=config.mail_readiness_poll_seconds,
         oneshot_timeout_seconds=config.mail_oneshot_timeout_seconds,
+        ca_bundle_path=config.mail_ca_bundle_path,
     )

@@ -31,6 +31,7 @@ class RuntimeSpec:
     config_path: str
     environment: Mapping[str, str] = field(default_factory=dict)
     labels: Mapping[str, str] = field(default_factory=dict)
+    mounts: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     memory_limit: str | None = None
     nano_cpus: int | None = None
     data_mount_path: str = "/var/lib/stalwart"

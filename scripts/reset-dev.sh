@@ -124,7 +124,13 @@ if [[ -n "$BULWARK_VOLUME" && "$BULWARK_VOLUME" == *bulwark_data* ]]; then
 	docker volume rm "$BULWARK_VOLUME" >/dev/null || true
 fi
 
+if [[ -f infra/caddy/certs/rootCA.pem ]]; then
+	mkdir -p "$HOME/.rosalind/ca"
+	cp infra/caddy/certs/rootCA.pem "$HOME/.rosalind/ca/rootCA.pem"
+fi
+
 echo "Dev reset complete. Recreate services with:"
 echo "  docker compose up -d --build control-plane-worker control-plane-api jmap-gateway bulwark caddy"
 echo "Then add this line to /etc/hosts if you have not already:"
 echo "  127.0.0.1 rosalind.test app.rosalind.test auth.rosalind.test mail.rosalind.test jmap.rosalind.test"
+echo "Trust the mkcert local CA if needed: mkcert -install"

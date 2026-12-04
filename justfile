@@ -18,6 +18,7 @@ default:
 # ==============================================================================
 
 up:
+    [ -f infra/caddy/certs/rootCA.pem ] && { mkdir -p "$HOME/.rosalind/ca"; cp infra/caddy/certs/rootCA.pem "$HOME/.rosalind/ca/rootCA.pem"; } || true
     docker compose up -d --wait postgres seaweedfs keycloak-db keycloak mail-postgres mail-seaweedfs temporal-postgres temporal temporal-ui
     ./keycloak/scripts/bootstrap-dev.sh
     docker compose up -d

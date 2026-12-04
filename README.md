@@ -23,26 +23,43 @@ Bulwark secrets, then starts the rest of the stack:
 |---|---|
 | PostgreSQL (Rosalind) | `localhost:5432` |
 | SeaweedFS (Rosalind S3) | `localhost:8333` |
-| Keycloak | `http://auth.rosalind.test` (admin `auth.rosalind.test:8080`) |
-| Landing page | `http://rosalind.test` |
-| Onboarding app | `http://app.rosalind.test` |
+| Keycloak | `https://auth.rosalind.test` (container admin port `auth.rosalind.test:8080`) |
+| Landing page | `https://rosalind.test` |
+| Onboarding app | `https://app.rosalind.test` |
 | Mail PostgreSQL | `localhost:5433` |
 | Mail SeaweedFS (S3) | `localhost:8334` |
 | Temporal | `localhost:7233` (UI `localhost:8233`) |
-| JMAP gateway | `http://jmap.rosalind.test` |
-| Bulwark webmail | `http://mail.rosalind.test` |
+| JMAP gateway | `https://jmap.rosalind.test` |
+| Bulwark webmail | `https://mail.rosalind.test` |
 
 All browser-facing origins are `*.rosalind.test` and are served through the
-local Caddy dev edge on port 80. Add this line to `/etc/hosts` (requires sudo),
-then restart your browser:
+local Caddy dev edge over **HTTPS** on port 443. Web Crypto (required by the
+Keycloak adapter for PKCE) is only available in a secure context, so the app
+must be HTTPS.
+
+Create and trust a local certificate with mkcert:
+
+```bash
+mkcert -install
+mkcert rosalind.test '*.rosalind.test'
+```
+
+Place `rosalind.test+1.pem` and `rosalind.test+1-key.pem` in
+`infra/caddy/certs/`. `just up` copies the mkcert root to
+`~/.rosalind/ca/rootCA.pem`; the mail-worker/Stalwart pods and the Node/Python
+containers use it to trust `https://auth.rosalind.test`.
+
+Add this line to `/etc/hosts` (requires sudo), then restart your browser:
 
 ```text
 127.0.0.1 rosalind.test app.rosalind.test auth.rosalind.test mail.rosalind.test jmap.rosalind.test
 ```
 
-`just doctor` validates the edge, Keycloak issuer, gateway, Bulwark and
-onboarding API, and prints the hosts line if it is missing. The Keycloak admin
-console remains available directly at `http://auth.rosalind.test:8080`.
+`just doctor` validates the HTTPS edge, Keycloak issuer, gateway, Bulwark,
+onboarding API and vendored Keycloak adapter, and prints the hosts/CA guidance
+if something is missing. The Keycloak admin console is available at
+`https://auth.rosalind.test`; the container's direct HTTP port
+`auth.rosalind.test:8080` remains for the bootstrap tooling.
 
 When you run recipes through `just`, the root `.env` file is loaded into the
 environment (see `set dotenv-load` in the `justfile`). This feeds both
@@ -54,15 +71,16 @@ Mail environments are provisioned by the control-plane workflow (Temporal);
 there is no local CLI or PoC entrypoint. The worker creates one isolated
 Stalwart pod per user via the Docker socket.
 
-- `http://rosalind.test` is the landing page (`rosalind-web/`).
-- `http://app.rosalind.test` is the separate onboarding app (`rosalind-app/`).
+- `https://rosalind.test` is the landing page (`rosalind-web/`).
+- `https://app.rosalind.test` is the separate onboarding app (`rosalind-app/`).
   It reuses the public `rosalind-web` Keycloak client, calls the authenticated
   control-plane onboarding API (`ensure`/`status`), and waits for readiness.
   Sign-in is explicit (no silent SSO redirect) and sign-out performs a full
   Keycloak logout. The app vendors `keycloak-js@26.2.5`; Keycloak 26 no longer
-  serves `/js/keycloak.js`.
+  serves `/js/keycloak.js`. It must be served over HTTPS so the browser exposes
+  Web Crypto for PKCE.
 - When the environment is `ready`, the app automatically redirects to
-  `http://mail.rosalind.test` (Bulwark) using the same Keycloak SSO session.
+  `https://mail.rosalind.test` (Bulwark) using the same Keycloak SSO session.
 
 New users click **Register** on the Keycloak page and choose a mailbox local
 part — the form appends `@rosalind.test` — plus first name, last name, and

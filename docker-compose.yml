@@ -101,7 +101,7 @@ services:
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
-      KC_HOSTNAME: ${KEYCLOAK_HOSTNAME:-http://auth.rosalind.test}
+      KC_HOSTNAME: ${KEYCLOAK_HOSTNAME:-https://auth.rosalind.test}
       KC_HOSTNAME_STRICT: "false"
       KC_HOSTNAME_STRICT_BACKCHANNEL: "false"
       KC_PROXY_HEADERS: xforwarded
@@ -208,6 +208,7 @@ services:
       ROSALIND_DB_MAIL_S3_SECRET_KEY: ${MAIL_S3_SECRET_KEY:-rosalind_mail}
       ROSALIND_DB_MAIL_GATEWAY_CONTAINER: rosalind-jmap-gateway
       ROSALIND_DB_MAIL_CONFIG_ROOT: ${HOME}/.rosalind/mail/config
+      ROSALIND_DB_MAIL_CA_BUNDLE_PATH: ${HOME}/.rosalind/ca/rootCA.pem
       ROSALIND_DB_SECRET_ROOT: ${HOME}/.rosalind/secrets
       ROSALIND_DB_TEMPORAL_ADDRESS: temporal:7233
     volumes:
@@ -238,15 +239,18 @@ services:
       ROSALIND_DB_TEMPORAL_ADDRESS: temporal:7233
       ROSALIND_DB_MAIL_DOMAIN: ${ROSALIND_DB_MAIL_DOMAIN:-rosalind.test}
       ROSALIND_DB_MAIL_AUDIENCE: ${ROSALIND_DB_MAIL_AUDIENCE:-stalwart-mail}
-      ROSALIND_DB_CONTROL_API_ISSUER: ${ROSALIND_DB_CONTROL_API_ISSUER:-http://auth.rosalind.test/realms/rosalind}
+      ROSALIND_DB_CONTROL_API_ISSUER: ${ROSALIND_DB_CONTROL_API_ISSUER:-https://auth.rosalind.test/realms/rosalind}
       ROSALIND_DB_CONTROL_API_AUDIENCE: ${ROSALIND_DB_CONTROL_API_AUDIENCE:-rosalind-control-api}
       ROSALIND_DB_CONTROL_API_SCOPE: ${ROSALIND_DB_CONTROL_API_SCOPE:-rosalind-control-audience}
-      ROSALIND_DB_PORTAL_KEYCLOAK_URL: ${ROSALIND_DB_PORTAL_KEYCLOAK_URL:-http://auth.rosalind.test}
+      ROSALIND_DB_PORTAL_KEYCLOAK_URL: ${ROSALIND_DB_PORTAL_KEYCLOAK_URL:-https://auth.rosalind.test}
       ROSALIND_DB_PORTAL_KEYCLOAK_REALM: ${ROSALIND_DB_PORTAL_KEYCLOAK_REALM:-rosalind}
       ROSALIND_DB_PORTAL_CLIENT_ID: ${ROSALIND_DB_PORTAL_CLIENT_ID:-rosalind-web}
-      ROSALIND_DB_PORTAL_BULWARK_URL: ${ROSALIND_DB_PORTAL_BULWARK_URL:-http://mail.rosalind.test}
+      ROSALIND_DB_PORTAL_BULWARK_URL: ${ROSALIND_DB_PORTAL_BULWARK_URL:-https://mail.rosalind.test}
+      SSL_CERT_FILE: /certs/rootCA.pem
     ports:
       - "127.0.0.1:3000:3000"
+    volumes:
+      - ./infra/caddy/certs:/certs:ro
     depends_on:
       control-plane-migrate:
         condition: service_completed_successfully
@@ -275,16 +279,19 @@ services:
       - "host.docker.internal:host-gateway"
       - "auth.rosalind.test:host-gateway"
     environment:
-      ROSALIND_JMAP_ISSUER: ${ROSALIND_JMAP_ISSUER:-http://auth.rosalind.test/realms/rosalind}
+      ROSALIND_JMAP_ISSUER: ${ROSALIND_JMAP_ISSUER:-https://auth.rosalind.test/realms/rosalind}
       ROSALIND_JMAP_AUDIENCE: ${ROSALIND_JMAP_AUDIENCE:-stalwart-mail}
       ROSALIND_JMAP_CONTROL_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/rosalind_control
-      ROSALIND_JMAP_PUBLIC_URL: ${ROSALIND_JMAP_PUBLIC_URL:-http://jmap.rosalind.test}
-      ROSALIND_JMAP_ALLOWED_ORIGINS: ${ROSALIND_JMAP_ALLOWED_ORIGINS:-http://mail.rosalind.test}
+      ROSALIND_JMAP_PUBLIC_URL: ${ROSALIND_JMAP_PUBLIC_URL:-https://jmap.rosalind.test}
+      ROSALIND_JMAP_ALLOWED_ORIGINS: ${ROSALIND_JMAP_ALLOWED_ORIGINS:-https://mail.rosalind.test}
       ROSALIND_JMAP_HOST: 0.0.0.0
       ROSALIND_JMAP_PORT: "8088"
       ROSALIND_JMAP_LOG_LEVEL: ${ROSALIND_JMAP_LOG_LEVEL:-INFO}
+      SSL_CERT_FILE: /certs/rootCA.pem
     ports:
       - "127.0.0.1:${ROSALIND_JMAP_PORT:-8088}:8088"
+    volumes:
+      - ./infra/caddy/certs:/certs:ro
     depends_on:
       control-plane-migrate:
         condition: service_completed_successfully
@@ -323,7 +330,7 @@ services:
       # validated token. Bulwark never holds a per-user server list.
       JMAP_SERVER_URL: http://rosalind-jmap-gateway:8088
       JMAP_SERVERS: >-
-        [{"id":"rosalind","label":"Rosalind Mail","url":"http://jmap.rosalind.test","internalUrl":"http://rosalind-jmap-gateway:8088","domains":["rosalind.test"],"oauth":{"issuerUrl":"http://auth.rosalind.test/realms/rosalind"}}]
+        [{"id":"rosalind","label":"Rosalind Mail","url":"https://jmap.rosalind.test","internalUrl":"http://rosalind-jmap-gateway:8088","domains":["rosalind.test"],"oauth":{"issuerUrl":"https://auth.rosalind.test/realms/rosalind"}}]
       JMAP_SERVER_AUTO_PICK_BY_DOMAIN: "false"
       OAUTH_ENABLED: "true"
       # Keycloak is the only login method: hide Bulwark's password form and
@@ -331,18 +338,19 @@ services:
       OAUTH_ONLY: "true"
       AUTO_SSO_ENABLED: "true"
       OAUTH_CLIENT_ID: bulwark-webmail
-      OAUTH_ISSUER_URL: http://auth.rosalind.test/realms/rosalind
-      OAUTH_AUTHORIZE_URL: http://auth.rosalind.test/realms/rosalind/protocol/openid-connect/auth
+      OAUTH_ISSUER_URL: https://auth.rosalind.test/realms/rosalind
+      OAUTH_AUTHORIZE_URL: https://auth.rosalind.test/realms/rosalind/protocol/openid-connect/auth
       # The IdP logout URL may not be host-resolvable; local sign-out only
       # revokes Bulwark's own tokens.
       OAUTH_END_SESSION: "false"
       OAUTH_SCOPES: openid email profile
-      # Local development runs over plain HTTP on loopback.
-      COOKIE_SECURE: "false"
+      COOKIE_SECURE: "true"
+      NODE_EXTRA_CA_CERTS: /certs/rootCA.pem
       BULWARK_TELEMETRY: "off"
       NO_THIRD_PARTY_TRAFFIC: "true"
     volumes:
       - bulwark_data:/app/data
+      - ./infra/caddy/certs:/certs:ro
     depends_on:
       jmap-gateway:
         condition: service_healthy
@@ -371,8 +379,10 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:${CADDY_HTTP_PORT:-80}:80"
+      - "127.0.0.1:${CADDY_HTTPS_PORT:-443}:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./infra/caddy/certs:/certs:ro
       - ./rosalind-web:/srv/rosalind-web:ro
       - ./rosalind-app:/srv/rosalind-app:ro
       - caddy_data:/data

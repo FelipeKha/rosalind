@@ -1,6 +1,6 @@
 # rosalind-app
 
-Minimal onboarding app, served at `http://app.rosalind.test`.
+Minimal onboarding app, served at `https://app.rosalind.test`.
 
 It is deliberately separate from `rosalind-web/` (the landing page). The app
 reuses the public `rosalind-web` Keycloak client, calls the authenticated
@@ -26,6 +26,16 @@ import Keycloak from "/keycloak.js";
 The adapter is served locally by Caddy from this directory. Do not point the
 app back at `auth.rosalind.test/js/keycloak.js`; Keycloak 26 returns 404 for
 that path.
+
+## HTTPS is required
+
+The app must be served as `https://app.rosalind.test`. The Keycloak adapter
+uses Web Crypto for state/PKCE, and Web Crypto is unavailable in an insecure
+context such as plain-HTTP `app.rosalind.test`.
+
+Use mkcert and the local Caddy HTTPS edge (see the root `README.md` and
+`docs/auth.md`). The mkcert root is mounted as `/certs/rootCA.pem` for the
+server-side services and copied to `~/.rosalind/ca/rootCA.pem` for Stalwart.
 
 ## Auth behavior
 

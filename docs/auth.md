@@ -159,7 +159,7 @@ Authentication is implemented; authorization is partially implemented.
 
 | Variable | Default | Description |
 |---|---|---|
-| `ROSALIND_KEYCLOAK_URL` | `http://localhost:8080` | Keycloak base URL |
+| `ROSALIND_KEYCLOAK_URL` | `https://auth.rosalind.test` | Keycloak base URL |
 | `ROSALIND_KEYCLOAK_REALM` | `rosalind` | Realm name |
 | `ROSALIND_KEYCLOAK_AUDIENCE` | `rosalind` | Expected `aud` in tokens |
 | `ROSALIND_KEYCLOAK_CLIENT_ID` | `rosalind-cli` | Public client id (CLI) |
@@ -179,11 +179,11 @@ behind the Caddy dev edge:
 
 | Origin | Purpose |
 |---|---|
-| `http://rosalind.test` | landing page (`rosalind-web/`) |
-| `http://app.rosalind.test` | onboarding app (`rosalind-app/`) + `/api` |
-| `http://auth.rosalind.test` | Keycloak (SSO and issuer) |
-| `http://mail.rosalind.test` | Bulwark webmail |
-| `http://jmap.rosalind.test` | JMAP gateway |
+| `https://rosalind.test` | landing page (`rosalind-web/`) |
+| `https://app.rosalind.test` | onboarding app (`rosalind-app/`) + `/api` |
+| `https://auth.rosalind.test` | Keycloak (SSO and issuer) |
+| `https://mail.rosalind.test` | Bulwark webmail |
+| `https://jmap.rosalind.test` | JMAP gateway |
 
 Add this line to `/etc/hosts`; `just doctor` validates the edge and prints it if
 it is missing:
@@ -192,9 +192,28 @@ it is missing:
 127.0.0.1 rosalind.test app.rosalind.test auth.rosalind.test mail.rosalind.test jmap.rosalind.test
 ```
 
-Dev runs with `sslRequired=none` and Keycloak registration events enabled
-(`REGISTER`/`REGISTER_ERROR`); production must use HTTPS and disable the dev
-event logging.
+Dev runs with `sslRequired=none` behind the local Caddy HTTPS edge, and with
+Keycloak registration events enabled (`REGISTER`/`REGISTER_ERROR`); production
+must use HTTPS and disable the dev event logging.
+
+### Local HTTPS and CA trust
+
+The browser-facing stack must be HTTPS because the Keycloak JS adapter uses
+Web Crypto for PKCE/state; `http://app.rosalind.test` is not a secure context.
+Use mkcert and trust its local CA (`mkcert -install`), then place the generated
+`rosalind.test+1.pem`/`rosalind.test+1-key.pem` in `infra/caddy/certs/`.
+
+The Caddy edge terminates TLS for every `*.rosalind.test` origin. Because mail
+and control-plane containers also call `https://auth.rosalind.test`
+server-side, keep the mkcert root CA at:
+
+- `infra/caddy/certs/rootCA.pem` (mounted as `/certs/rootCA.pem`)
+- `~/.rosalind/ca/rootCA.pem` (used by per-user Stalwart pods)
+
+The control-plane API, JMAP gateway and Bulwark set `SSL_CERT_FILE` or
+`NODE_EXTRA_CA_CERTS`; the Stalwart runtime mounts the CA and sets
+`SSL_CERT_FILE`. `just up`/`just reset-dev` refresh the `~/.rosalind` copy, and
+`just doctor` checks the HTTPS endpoints using the CA bundle.
 
 ### Browser onboarding and token audiences
 
@@ -207,8 +226,8 @@ the control-plane API:
 - required scope: `rosalind-control-audience`;
 - the API JIT-creates the control account/principal, starts
   `ProvisionMailEnvironmentWorkflow`, and exposes `ensure`/`status` at
-  `http://app.rosalind.test/api/mail/onboarding/*`;
-- the app polls until `ready`, then redirects to `http://mail.rosalind.test`.
+  `https://app.rosalind.test/api/mail/onboarding/*`;
+- the app polls until `ready`, then redirects to `https://mail.rosalind.test`.
 
 The portal token is **not** a JMAP token and is never passed to Bulwark.
 Bulwark performs its own SSO flow and receives a `stalwart-mail` audience token
@@ -223,15 +242,15 @@ onboarding app vendors the official `keycloak-js@26.2.5` package instead:
 - `rosalind-app/keycloak.LICENSE.txt` (Apache-2.0);
 - loaded locally by the app module via `import Keycloak from "/keycloak.js"`.
 
-Do not point the app back at `http://auth.rosalind.test/js/keycloak.js`; that
+Do not point the app back at `https://auth.rosalind.test/js/keycloak.js`; that
 path returns 404 in Keycloak 26. `just doctor` checks that
-`http://app.rosalind.test/keycloak.js` is the adapter rather than the app's
+`https://app.rosalind.test/keycloak.js` is the adapter rather than the app's
 `index.html` fallback.
 
 Sign-in is explicit (**Sign in** / **Create account**); the app does not use
 silent `check-sso` or `login-required`. Sign-out performs a full Keycloak
 logout. The `rosalind-web` client carries
-`post.logout.redirect.uris=http://app.rosalind.test/*` so Keycloak returns the
+`post.logout.redirect.uris=https://app.rosalind.test/*` so Keycloak returns the
 user to the app after logout.
 
 Rosalind owns `@rosalind.test` addresses, so the `email-verified` hardcoded

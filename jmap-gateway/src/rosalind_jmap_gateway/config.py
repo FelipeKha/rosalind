@@ -18,15 +18,15 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    issuer: str = "http://auth.rosalind.test/realms/rosalind"
+    issuer: str = "https://auth.rosalind.test/realms/rosalind"
     audience: str = "stalwart-mail"
     jwks_url: str | None = None
     control_database_url: str = (
         "postgresql+psycopg://rosalind:rosalind@localhost:5432/rosalind_control"
     )
     # Browser-facing base URL used to rewrite JMAP session URLs.
-    public_url: str = "http://jmap.rosalind.test"
-    allowed_origins: str = "http://mail.rosalind.test"
+    public_url: str = "https://jmap.rosalind.test"
+    allowed_origins: str = "https://mail.rosalind.test"
     request_timeout_seconds: float = 30.0
     max_body_bytes: int = 25_000_000
     host: str = "127.0.0.1"

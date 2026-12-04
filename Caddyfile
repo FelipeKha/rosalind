@@ -9,15 +9,23 @@ http://127.0.0.1 {
 	respond 404
 }
 
+# Plain HTTP only redirects to HTTPS. Web Crypto (used by the Keycloak adapter)
+# requires a secure context, so app.rosalind.test must be HTTPS.
+http://rosalind.test, http://app.rosalind.test, http://auth.rosalind.test, http://mail.rosalind.test, http://jmap.rosalind.test {
+	redir https://{host}{uri} permanent
+}
+
 # Public landing page. Kept separate from the authenticated app.
-http://rosalind.test {
+https://rosalind.test {
+	tls /certs/rosalind.test+1.pem /certs/rosalind.test+1-key.pem
 	root * /srv/rosalind-web
 	encode gzip
 	file_server
 }
 
 # Authenticated onboarding app and its control-plane API.
-http://app.rosalind.test {
+https://app.rosalind.test {
+	tls /certs/rosalind.test+1.pem /certs/rosalind.test+1-key.pem
 	encode gzip
 
 	handle /api/* {
@@ -33,16 +41,19 @@ http://app.rosalind.test {
 
 # Keycloak. The browser, mail containers and control-plane API all use this
 # origin so the issuer, redirect URIs, CORS and SSO cookies share one site.
-http://auth.rosalind.test {
+https://auth.rosalind.test {
+	tls /certs/rosalind.test+1.pem /certs/rosalind.test+1-key.pem
 	reverse_proxy keycloak:8080
 }
 
 # Shared webmail.
-http://mail.rosalind.test {
+https://mail.rosalind.test {
+	tls /certs/rosalind.test+1.pem /certs/rosalind.test+1-key.pem
 	reverse_proxy bulwark:3000
 }
 
 # Browser-facing JMAP gateway.
-http://jmap.rosalind.test {
+https://jmap.rosalind.test {
+	tls /certs/rosalind.test+1.pem /certs/rosalind.test+1-key.pem
 	reverse_proxy rosalind-jmap-gateway:8088
 }

@@ -138,7 +138,7 @@ debugging ports are published to the host.
 | Bob IMAP / submission / SMTP | `2143` / `2587` / `2025` |
 | Alice JMAP (browser-facing) | `127.0.0.1:8180` |
 | Bob JMAP (browser-facing) | `127.0.0.1:8181` |
-| Bulwark web UI | `http://mail.rosalind.test` |
+| Bulwark web UI | `https://mail.rosalind.test` |
 
 ## Local mail delivery
 

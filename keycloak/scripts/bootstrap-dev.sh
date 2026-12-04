@@ -108,8 +108,8 @@ if [[ "$client_json" != *'"id"'* ]]; then
 		-s directAccessGrantsEnabled=false \
 		-s serviceAccountsEnabled=false \
 		-s 'attributes={"pkce.code.challenge.method":"S256"}' \
-		-s 'redirectUris=["http://localhost:8081/*","http://127.0.0.1:8081/*","http://mail.rosalind.test/*"]' \
-		-s 'webOrigins=["http://localhost:8081","http://127.0.0.1:8081","http://mail.rosalind.test"]' \
+		-s 'redirectUris=["http://localhost:8081/*","http://127.0.0.1:8081/*","http://mail.rosalind.test/*","https://mail.rosalind.test/*"]' \
+		-s 'webOrigins=["http://localhost:8081","http://127.0.0.1:8081","http://mail.rosalind.test","https://mail.rosalind.test"]' \
 		-s 'defaultClientScopes=["basic","web-origins","acr","profile","email","stalwart-mail-audience","urn:ietf:params:oauth:scope:mail","mail:read","mail:send"]' >/dev/null
 	client_json=$(kcadm get clients -r rosalind -q clientId=bulwark-webmail --fields id)
 fi
@@ -122,8 +122,8 @@ kcadm update "clients/$client_id" -r rosalind \
 	-s directAccessGrantsEnabled=false \
 	-s serviceAccountsEnabled=false \
 	-s 'attributes={"pkce.code.challenge.method":"S256"}' \
-	-s 'redirectUris=["http://localhost:8081/*","http://127.0.0.1:8081/*","http://mail.rosalind.test/*"]' \
-	-s 'webOrigins=["http://localhost:8081","http://127.0.0.1:8081","http://mail.rosalind.test"]' \
+	-s 'redirectUris=["http://localhost:8081/*","http://127.0.0.1:8081/*","http://mail.rosalind.test/*","https://mail.rosalind.test/*"]' \
+	-s 'webOrigins=["http://localhost:8081","http://127.0.0.1:8081","http://mail.rosalind.test","https://mail.rosalind.test"]' \
 	-s 'defaultClientScopes=["basic","web-origins","acr","profile","email","stalwart-mail-audience","urn:ietf:params:oauth:scope:mail","mail:read","mail:send"]' >/dev/null
 ensure_email_verified_mapper "$client_id"
 
@@ -135,9 +135,9 @@ if [[ "$web_json" == *'"id"'* ]]; then
 		-s standardFlowEnabled=true \
 		-s directAccessGrantsEnabled=false \
 		-s serviceAccountsEnabled=false \
-		-s 'attributes={"pkce.code.challenge.method":"S256","post.logout.redirect.uris":"http://app.rosalind.test/*"}' \
-		-s 'redirectUris=["http://localhost:3000/*","http://127.0.0.1:3000/*","http://app.rosalind.test/*"]' \
-		-s 'webOrigins=["http://localhost:3000","http://127.0.0.1:3000","http://app.rosalind.test"]' \
+		-s 'attributes={"pkce.code.challenge.method":"S256","post.logout.redirect.uris":"https://app.rosalind.test/*"}' \
+		-s 'redirectUris=["http://localhost:3000/*","http://127.0.0.1:3000/*","http://app.rosalind.test/*","https://app.rosalind.test/*"]' \
+		-s 'webOrigins=["http://localhost:3000","http://127.0.0.1:3000","http://app.rosalind.test","https://app.rosalind.test"]' \
 		-s 'defaultClientScopes=["basic","web-origins","acr","profile","roles","email","rosalind-audience","rosalind-control-audience"]' \
 		-s 'optionalClientScopes=["rag:query","retrieval:search"]' >/dev/null
 	ensure_email_verified_mapper "$web_id"

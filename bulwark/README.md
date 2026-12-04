@@ -13,10 +13,10 @@ per-user Stalwart endpoint or a tenant list.
 
 | Entry | Value |
 |---|---|
-| Browser webmail URL | `http://mail.rosalind.test` |
-| Browser JMAP URL | `http://jmap.rosalind.test` |
+| Browser webmail URL | `https://mail.rosalind.test` |
+| Browser JMAP URL | `https://jmap.rosalind.test` |
 | Bulwark server JMAP URL | `http://rosalind-jmap-gateway:8088` |
-| OAuth issuer | `http://auth.rosalind.test/realms/rosalind` |
+| OAuth issuer | `https://auth.rosalind.test/realms/rosalind` |
 
 All browser-facing origins live under `*.rosalind.test` behind the Caddy dev
 edge. Add this line to `/etc/hosts`:
@@ -44,9 +44,9 @@ Bulwark runs from the root compose stack. From the repository root:
 just up    # Keycloak, Temporal, control plane, gateway, and Bulwark
 ```
 
-Open <http://mail.rosalind.test> and sign in through Keycloak. Bulwark uses the
+Open <https://mail.rosalind.test> and sign in through Keycloak. Bulwark uses the
 one shared gateway; the gateway routes each user to their own environment.
-The intended signup path is <http://rosalind.test> → <http://app.rosalind.test>
+The intended signup path is <https://rosalind.test> → <https://app.rosalind.test>
 → Keycloak → `ensure`/`status` → automatic redirect to this webmail URL.
 
 ## Keycloak OAuth
@@ -57,14 +57,19 @@ to `bulwark/.env` (mode 600). The client includes the `stalwart-mail-audience`
 scope, so its access tokens carry the audience the gateway and Stalwart require.
 
 The OAuth callback is locale-prefixed
-(`http://mail.rosalind.test/<locale>/auth/callback`), so the development client
-allows `http://mail.rosalind.test/*`. The legacy `localhost:8081` origins remain
+(`https://mail.rosalind.test/<locale>/auth/callback`), so the development client
+allows `https://mail.rosalind.test/*`. The legacy `localhost:8081` origins remain
 registered for direct local debugging. Production deployments should register
 exact callback URIs.
 
 The `bulwark-webmail` client also carries the `email-verified` hardcoded claim
 mapper (`email_verified=true`) because Rosalind owns and provisions the
 `@rosalind.test` address.
+
+Bulwark runs behind the HTTPS Caddy edge with `COOKIE_SECURE=true`. Its
+server-side OIDC calls trust the mkcert root via
+`NODE_EXTRA_CA_CERTS=/certs/rootCA.pem`; the same CA is also available at
+`~/.rosalind/ca/rootCA.pem` for Stalwart pods.
 
 ## Notes
 

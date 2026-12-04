@@ -81,6 +81,7 @@ class MailProvisioningService:
         readiness_timeout_seconds: float = 60.0,
         readiness_poll_seconds: float = 1.0,
         oneshot_timeout_seconds: float = 120.0,
+        ca_bundle_path: str | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -97,6 +98,7 @@ class MailProvisioningService:
         self._readiness_timeout = readiness_timeout_seconds
         self._readiness_poll = readiness_poll_seconds
         self._oneshot_timeout = oneshot_timeout_seconds
+        self._ca_bundle_path = ca_bundle_path
         self._clock = clock
         self._sleep = sleep
 
@@ -300,6 +302,14 @@ class MailProvisioningService:
         *,
         container_name: str,
     ) -> RuntimeSpec:
+        container_env = dict(container_environment)
+        mounts: dict[str, dict[str, str]] = {}
+        if self._ca_bundle_path:
+            container_env["SSL_CERT_FILE"] = "/certs/rootCA.pem"
+            mounts[self._ca_bundle_path] = {
+                "bind": "/certs/rootCA.pem",
+                "mode": "ro",
+            }
         return RuntimeSpec(
             environment_id=environment.environment_id,
             container_name=container_name,
@@ -307,8 +317,9 @@ class MailProvisioningService:
             network_name=names.network,
             image=self._image,
             config_path=config_path,
-            environment=container_environment,
+            environment=container_env,
             labels=labels,
+            mounts=mounts,
             memory_limit=self._memory_limit,
             nano_cpus=self._nano_cpus,
         )

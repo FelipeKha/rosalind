@@ -93,6 +93,7 @@ class DockerRuntimeProvisioner:
                     "bind": spec.config_mount_path,
                     "mode": "ro",
                 },
+                **{host: dict(config) for host, config in spec.mounts.items()},
             }
             options: dict[str, Any] = {
                 "image": spec.image,
