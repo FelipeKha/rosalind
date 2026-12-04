@@ -34,11 +34,15 @@ class FakeVerifier:
 class FakeAccounts:
     def __init__(self, account: Account | None) -> None:
         self._account = account
+        self.mail_address: str | None = None
 
     def resolve(self, issuer: str, subject: str) -> uuid.UUID:
         return self.resolve_or_provision(issuer, subject).account_id
 
-    def resolve_or_provision(self, issuer: str, subject: str) -> Account:
+    def resolve_or_provision(
+        self, issuer: str, subject: str, mail_address: str | None = None
+    ) -> Account:
+        self.mail_address = mail_address
         assert self._account is not None
         return self._account
 
@@ -85,6 +89,25 @@ def test_authenticate_maps_identity_to_account() -> None:
     assert principal.account_id == ACCOUNT_ID
     assert principal.issuer == "issuer"
     assert principal.subject == "subject"
+
+
+def test_preferred_username_is_passed_as_mail_address() -> None:
+    accounts = FakeAccounts(Account(account_id=ACCOUNT_ID))
+    authenticator = Authenticator(
+        verifier=FakeVerifier(
+            VerifiedToken(
+                issuer="issuer",
+                subject="subject",
+                preferred_username="alice@rosalind.test",
+            )
+        ),
+        accounts=accounts,
+        environments=FakeEnvironments(None),
+    )
+
+    authenticator.authenticate("token")
+
+    assert accounts.mail_address == "alice@rosalind.test"
 
 
 def test_missing_token_is_rejected() -> None:

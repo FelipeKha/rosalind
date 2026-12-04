@@ -208,8 +208,12 @@ tokens — and Rosalind requires `sub`.
 
 Registration uses **email as username** (`registrationEmailAsUsername: true`,
 `editUsernameAllowed: false`): the registration form asks for first name, last
-name, email, and password (no separate username field), and the Keycloak
-username is derived from the email address.
+name, password, and a **mailbox local part** (not a full email). The custom
+login theme appends the fixed domain `@rosalind.test` before submitting, so the
+Keycloak username and the user's mailbox address are the same. No external email
+is required or verified. The server-side user profile enforces the domain, the
+lowercase local-part format, and reserved names. The chosen address becomes the
+Keycloak username and the Stalwart account address.
 
 ## Production deployment
 

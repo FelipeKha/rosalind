@@ -6,6 +6,7 @@ from rosalind_control_plane.adapters.outbound.persistence import (
     DatabaseMigrationRun,
     Environment,
     MigrationRelease,
+    Principal,
 )
 
 
@@ -13,12 +14,18 @@ def test_models_live_in_control_schema() -> None:
     assert Environment.__table__.schema == "control"
     assert MigrationRelease.__table__.schema == "control"
     assert DatabaseMigrationRun.__table__.schema == "control"
+    assert Principal.__table__.schema == "control"
 
 
 def test_control_table_names() -> None:
     assert Environment.__tablename__ == "environments"
     assert MigrationRelease.__tablename__ == "migration_releases"
     assert DatabaseMigrationRun.__tablename__ == "database_migration_runs"
+    assert Principal.__tablename__ == "principals"
+
+
+def test_principal_stores_the_chosen_mail_address() -> None:
+    assert "mail_address" in Principal.__table__.columns
 
 
 def test_migration_run_uniqueness() -> None:

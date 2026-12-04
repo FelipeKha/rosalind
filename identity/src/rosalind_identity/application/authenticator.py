@@ -61,7 +61,11 @@ class Authenticator:
         if required_scope is not None and required_scope not in verified.scopes:
             raise MissingScopeError(f"required scope {required_scope!r} is missing")
 
-        account = self._accounts.resolve_or_provision(verified.issuer, verified.subject)
+        account = self._accounts.resolve_or_provision(
+            verified.issuer,
+            verified.subject,
+            mail_address=verified.preferred_username or verified.email,
+        )
         if account.status is not AccountStatus.ACTIVE:
             raise InactiveAccountError(f"account is {account.status.value}")
 

@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     # never credential values.
     mail_image: str = "stalwartlabs/stalwart:v1.2.2"
     mail_cli_image: str = "stalwartlabs/cli:2.0.1"
+    mail_domain: str = "rosalind.test"
+    mail_audience: str = "stalwart-mail"
     mail_container_prefix: str = "rosalind-mail"
     mail_gateway_container: str = "rosalind-jmap-gateway"
     mail_config_root: str = str(Path.home() / ".rosalind" / "mail" / "config")
@@ -69,6 +71,7 @@ class Settings(BaseSettings):
     mail_readiness_timeout_seconds: float = 60.0
     mail_readiness_poll_seconds: float = 1.0
     mail_oneshot_timeout_seconds: float = 120.0
+    mail_reconcile_interval_seconds: float = 60.0
     mail_memory_limit: str | None = None
     mail_nano_cpus: int | None = None
 

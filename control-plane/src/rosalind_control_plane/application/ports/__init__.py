@@ -33,6 +33,10 @@ from rosalind_control_plane.application.ports.provisioning import (
     MigrationApplier,
 )
 from rosalind_control_plane.application.ports.secrets import SecretStore
+from rosalind_control_plane.application.ports.signups import (
+    SignupCandidate,
+    SignupRepository,
+)
 from rosalind_control_plane.application.ports.stalwart import (
     StalwartConfigurator,
     StalwartIdentity,
@@ -59,6 +63,8 @@ __all__ = [
     "RuntimeSpec",
     "RuntimeStatus",
     "SecretStore",
+    "SignupCandidate",
+    "SignupRepository",
     "StalwartConfigurator",
     "StalwartIdentity",
     "StalwartPlan",

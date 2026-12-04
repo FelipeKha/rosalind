@@ -35,6 +35,22 @@ kcadm config credentials \
 	--user "$KEYCLOAK_ADMIN_USER" \
 	--password "$KEYCLOAK_ADMIN_PASSWORD" >/dev/null
 
+# Apply the local-part signup user profile and the custom login theme.
+keycloak_http="${KEYCLOAK_KCADM_SERVER}"
+admin_token=$(curl -fsS -X POST "$keycloak_http/realms/master/protocol/openid-connect/token" \
+	-d client_id=admin-cli \
+	-d username="$KEYCLOAK_ADMIN_USER" \
+	-d password="$KEYCLOAK_ADMIN_PASSWORD" \
+	-d grant_type=password |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+curl -fsS -o /dev/null -X PUT \
+	-H "Authorization: Bearer $admin_token" \
+	-H "Content-Type: application/json" \
+	--data @keycloak/user-profile.json \
+	"$keycloak_http/admin/realms/rosalind/users/profile"
+kcadm update realms/rosalind -s loginTheme=rosalind >/dev/null
+echo "Keycloak user profile and login theme applied"
+
 secret="${BULWARK_OAUTH_CLIENT_SECRET:-}"
 if [[ -z "$secret" ]]; then
 	secret=$(openssl rand -hex 32)

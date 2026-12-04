@@ -66,6 +66,19 @@ class DockerRuntimeProvisioner:
                 return
             raise
 
+    def disconnect_network(self, container_ref: str, network_name: str) -> None:
+        try:
+            network = self._client.networks.get(network_name)
+        except NotFound:
+            return
+        container = self._get(container_ref)
+        if container is None:
+            return
+        attached = (network.attrs or {}).get("Containers") or {}
+        if container.id not in attached:
+            return
+        network.disconnect(container)
+
     def ensure_container(self, spec: RuntimeSpec) -> RuntimeHandle:
         try:
             container = self._client.containers.get(spec.container_name)

@@ -22,6 +22,9 @@ from rosalind_control_plane.adapters.outbound.control_mail_environments import (
 from rosalind_control_plane.adapters.outbound.control_registry import (
     ControlEnvironmentRegistry,
 )
+from rosalind_control_plane.adapters.outbound.control_signups import (
+    ControlSignupRepository,
+)
 from rosalind_control_plane.adapters.outbound.docker_runtime import (
     DockerRuntimeProvisioner,
 )
@@ -56,6 +59,7 @@ __all__ = [
     "ControlEnvironmentRegistry",
     "ControlEnvironmentResolver",
     "ControlMailEnvironmentRegistry",
+    "ControlSignupRepository",
     "DirectoryEnvironmentCatalog",
     "DockerRuntimeProvisioner",
     "EnvironmentNotFoundError",

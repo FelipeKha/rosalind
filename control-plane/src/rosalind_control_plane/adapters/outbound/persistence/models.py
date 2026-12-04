@@ -102,6 +102,12 @@ class Principal(Base):
     __table_args__ = (
         UniqueConstraint("issuer", "subject", name="uq_principals_issuer_subject"),
         Index("ix_principals_account", "account_id"),
+        Index(
+            "uq_principals_mail_address",
+            "mail_address",
+            unique=True,
+            postgresql_where=text("mail_address IS NOT NULL"),
+        ),
         {"schema": SCHEMA},
     )
 
@@ -112,6 +118,7 @@ class Principal(Base):
         ForeignKey(f"{SCHEMA}.accounts.account_id", ondelete="CASCADE"),
         nullable=False,
     )
+    mail_address: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )

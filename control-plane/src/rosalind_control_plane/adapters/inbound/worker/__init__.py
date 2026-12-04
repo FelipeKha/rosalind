@@ -5,14 +5,25 @@ from __future__ import annotations
 import asyncio
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 
-from temporalio.client import Client
+from temporalio.client import (
+    Client,
+    Schedule,
+    ScheduleActionStartWorkflow,
+    ScheduleAlreadyRunningError,
+    ScheduleIntervalSpec,
+    ScheduleOverlapPolicy,
+    SchedulePolicy,
+    ScheduleSpec,
+)
 from temporalio.worker import Worker
 
 from rosalind_control_plane.config import settings
 from rosalind_control_plane.logging import configure_logging
 from rosalind_control_plane.orchestration.activities import (
     delete_mail_environment,
+    list_mail_signups,
     migrate_environment,
     provision_mail_environment,
     resume_mail_environment,
@@ -23,6 +34,7 @@ from rosalind_control_plane.orchestration.workflows import (
     DeleteMailEnvironmentWorkflow,
     MigrationReleaseWorkflow,
     ProvisionMailEnvironmentWorkflow,
+    ReconcileMailEnvironmentsWorkflow,
     ResumeMailEnvironmentWorkflow,
     SuspendMailEnvironmentWorkflow,
 )
@@ -30,11 +42,39 @@ from rosalind_control_plane.orchestration.workflows import (
 logger = logging.getLogger("rosalind.control_plane.worker")
 
 
+async def _ensure_reconcile_schedule(client: Client) -> None:
+    try:
+        await client.create_schedule(
+            "reconcile-mail-environments",
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    ReconcileMailEnvironmentsWorkflow.run,
+                    id="reconcile-mail-environments",
+                    task_queue=settings.temporal_task_queue,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[
+                        ScheduleIntervalSpec(
+                            every=timedelta(
+                                seconds=settings.mail_reconcile_interval_seconds
+                            )
+                        )
+                    ]
+                ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+        logger.info("reconcile_schedule_created")
+    except ScheduleAlreadyRunningError:
+        logger.info("reconcile_schedule_exists")
+
+
 async def run_worker() -> None:
     client = await Client.connect(
         settings.temporal_address,
         namespace=settings.temporal_namespace,
     )
+    await _ensure_reconcile_schedule(client)
     with ThreadPoolExecutor(max_workers=8) as executor:
         worker = Worker(
             client,
@@ -46,6 +86,7 @@ async def run_worker() -> None:
                 SuspendMailEnvironmentWorkflow,
                 ResumeMailEnvironmentWorkflow,
                 DeleteMailEnvironmentWorkflow,
+                ReconcileMailEnvironmentsWorkflow,
             ],
             activities=[
                 migrate_environment,
@@ -53,6 +94,7 @@ async def run_worker() -> None:
                 suspend_mail_environment,
                 resume_mail_environment,
                 delete_mail_environment,
+                list_mail_signups,
             ],
             activity_executor=executor,
         )

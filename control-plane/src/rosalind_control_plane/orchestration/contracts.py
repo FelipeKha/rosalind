@@ -58,7 +58,7 @@ class MailProvisionInput:
     username: str
     issuer_url: str
     audience: str
-    claim_username: str = "sub"
+    claim_username: str = "preferred_username"
 
 
 @dataclass(frozen=True, slots=True)

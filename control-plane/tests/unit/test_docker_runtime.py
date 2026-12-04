@@ -64,11 +64,16 @@ class FakeNetwork:
         self.name = name
         self.attrs: dict[str, Any] = {"Containers": {}}
         self.connected: list[str] = []
+        self.disconnected: list[str] = []
         self.removed = False
 
     def connect(self, container: Any) -> None:
         self.connected.append(container.id)
         self.attrs["Containers"][container.id] = {}
+
+    def disconnect(self, container: Any) -> None:
+        self.disconnected.append(container.id)
+        self.attrs["Containers"].pop(container.id, None)
 
     def remove(self, force: bool = False) -> None:
         self.removed = True
@@ -201,6 +206,21 @@ def test_connect_network_is_idempotent() -> None:
 
     network = client.networks.items[spec.network_name]
     assert network.connected == ["cid-gateway"]
+
+
+def test_disconnect_network_is_idempotent() -> None:
+    client = FakeClient()
+    runtime = DockerRuntimeProvisioner(client)
+    spec = _spec()
+    runtime.ensure_network(spec.network_name)
+    client.containers.create(image="gateway:test", name="gateway")
+    runtime.connect_network("gateway", spec.network_name)
+
+    runtime.disconnect_network("gateway", spec.network_name)
+    runtime.disconnect_network("gateway", spec.network_name)
+
+    network = client.networks.items[spec.network_name]
+    assert network.disconnected == ["cid-gateway"]
 
 
 def test_healthy_healthcheck_is_reported() -> None:

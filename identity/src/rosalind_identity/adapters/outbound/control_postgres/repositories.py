@@ -45,8 +45,13 @@ _INSERT_ACCOUNT = text(
     "VALUES (:account_id, 'active', now())"
 )
 _INSERT_PRINCIPAL = text(
-    "INSERT INTO control.principals (issuer, subject, account_id, created_at) "
-    "VALUES (:issuer, :subject, :account_id, now())"
+    "INSERT INTO control.principals "
+    "(issuer, subject, account_id, mail_address, created_at) "
+    "VALUES (:issuer, :subject, :account_id, :mail_address, now())"
+)
+_UPDATE_PRINCIPAL_MAIL_ADDRESS = text(
+    "UPDATE control.principals SET mail_address = :mail_address "
+    "WHERE issuer = :issuer AND subject = :subject AND mail_address IS NULL"
 )
 _SELECT_ENVIRONMENT = text(
     "SELECT environment_id, user_id, deployment_type, database_name, "
@@ -95,12 +100,19 @@ class ControlAccountRepository:
     def resolve(self, issuer: str, subject: str) -> uuid.UUID:
         return self.resolve_or_provision(issuer, subject).account_id
 
-    def resolve_or_provision(self, issuer: str, subject: str) -> Account:
+    def resolve_or_provision(
+        self, issuer: str, subject: str, mail_address: str | None = None
+    ) -> Account:
+        mail_address = (
+            mail_address.strip().lower() if mail_address is not None else None
+        )
         if issuer == self._dev_issuer and self._dev_account_id is not None:
             return Account(account_id=self._dev_account_id, status=AccountStatus.ACTIVE)
 
         existing = self.get(issuer, subject)
         if existing is not None:
+            if mail_address:
+                self._store_mail_address(issuer, subject, mail_address)
             return existing
         if not self._provision:
             raise LookupError(f"no account for issuer={issuer!r}")
@@ -115,6 +127,7 @@ class ControlAccountRepository:
                         "issuer": issuer,
                         "subject": subject,
                         "account_id": account_id,
+                        "mail_address": mail_address,
                     },
                 )
         except IntegrityError:
@@ -123,6 +136,17 @@ class ControlAccountRepository:
                 raise
             return raced
         return Account(account_id=account_id, status=AccountStatus.ACTIVE)
+
+    def _store_mail_address(self, issuer: str, subject: str, mail_address: str) -> None:
+        with self._engine.begin() as connection:
+            connection.execute(
+                _UPDATE_PRINCIPAL_MAIL_ADDRESS,
+                {
+                    "issuer": issuer,
+                    "subject": subject,
+                    "mail_address": mail_address,
+                },
+            )
 
     def get(self, issuer: str, subject: str) -> Account | None:
         with self._engine.connect() as connection:

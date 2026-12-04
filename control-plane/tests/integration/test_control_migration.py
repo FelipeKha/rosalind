@@ -56,4 +56,9 @@ def test_control_migration_creates_schema_and_tables() -> None:
             "mail_environments",
             "alembic_version",
         } <= tables
+        principal_columns = {
+            column["name"]
+            for column in inspect(engine).get_columns("principals", schema="control")
+        }
+        assert "mail_address" in principal_columns
         engine.dispose()

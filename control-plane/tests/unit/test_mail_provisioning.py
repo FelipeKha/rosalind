@@ -145,6 +145,9 @@ class FakeRuntime:
     def connect_network(self, container_ref: str, network_name: str) -> None:
         self.calls.append(("connect-network", container_ref, network_name))
 
+    def disconnect_network(self, container_ref: str, network_name: str) -> None:
+        self.calls.append(("disconnect-network", container_ref, network_name))
+
     def ensure_volume(self, volume_name: str) -> None:
         self.calls.append(("volume", volume_name))
 
@@ -391,3 +394,8 @@ def test_delete_with_purge_removes_data() -> None:
     assert deleted.status is MailEnvironmentStatus.DELETED
     assert persistence.deprovisioned == [environment.environment_id]
     assert any(call[0] == "remove-volume" for call in runtime.calls)
+    assert (
+        "disconnect-network",
+        "rosalind-jmap-gateway",
+        "rosalind-mail-" + environment.environment_id.hex + "-net",
+    ) in runtime.calls

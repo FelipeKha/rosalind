@@ -12,12 +12,16 @@ from rosalind_control_plane.orchestration.workflows.migrations import (
     DatabaseMigrationWorkflow,
     MigrationReleaseWorkflow,
 )
+from rosalind_control_plane.orchestration.workflows.reconcile import (
+    ReconcileMailEnvironmentsWorkflow,
+)
 
 __all__ = [
     "DatabaseMigrationWorkflow",
     "DeleteMailEnvironmentWorkflow",
     "MigrationReleaseWorkflow",
     "ProvisionMailEnvironmentWorkflow",
+    "ReconcileMailEnvironmentsWorkflow",
     "ResumeMailEnvironmentWorkflow",
     "SuspendMailEnvironmentWorkflow",
 ]

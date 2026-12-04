@@ -35,7 +35,9 @@ class AccountRepository(Protocol):
     def resolve(self, issuer: str, subject: str) -> uuid.UUID:
         """Return an account id, provisioning one if the policy allows it."""
 
-    def resolve_or_provision(self, issuer: str, subject: str) -> Account:
+    def resolve_or_provision(
+        self, issuer: str, subject: str, mail_address: str | None = None
+    ) -> Account:
         """Return the account for a validated identity, creating it if absent."""
 
     def get(self, issuer: str, subject: str) -> Account | None:

@@ -71,6 +71,9 @@ class RuntimeProvisioner(Protocol):
     def connect_network(self, container_ref: str, network_name: str) -> None:
         """Attach an existing container (the gateway) to an environment network."""
 
+    def disconnect_network(self, container_ref: str, network_name: str) -> None:
+        """Detach an existing container from an environment network."""
+
     def ensure_volume(self, volume_name: str) -> None:
         """Create the environment's data volume if absent."""
 

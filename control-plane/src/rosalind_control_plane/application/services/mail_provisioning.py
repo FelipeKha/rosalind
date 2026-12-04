@@ -278,6 +278,7 @@ class MailProvisioningService:
         if environment.runtime_ref is not None:
             self._runtime.stop(environment.runtime_ref)
             self._runtime.remove(environment.runtime_ref)
+        self._runtime.disconnect_network(self._gateway_container, names.network)
         self._runtime.remove_network(names.network)
         if purge_data:
             persistence = _persistence_of(environment)

@@ -35,6 +35,8 @@ class VerifiedToken:
     client_id: str | None = None
     scopes: frozenset[str] = field(default_factory=frozenset)
     audiences: tuple[str, ...] = ()
+    preferred_username: str | None = None
+    email: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
