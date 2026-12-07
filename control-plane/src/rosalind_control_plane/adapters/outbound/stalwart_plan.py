@@ -189,6 +189,10 @@ class StalwartPlanRenderer:
                         "dkimManagement": {"@type": "Automatic"},
                         "dnsManagement": {"@type": "Manual"},
                         "subAddressing": {"@type": "Enabled"},
+                        # Accept unknown local recipients so authenticated
+                        # submissions can be relayed to the user's Stalwart via
+                        # the smarthost (split delivery across per-user pods).
+                        "allowRelaying": True,
                         "enable": True,
                     }
                 },
@@ -253,7 +257,42 @@ class StalwartPlanRenderer:
             {
                 "@type": "update",
                 "object": "MtaOutboundStrategy",
-                "value": {"route": {"else": f"'{_SMARTHOST_ROUTE_NAME}'"}},
+                "value": {
+                    # Authenticated submissions to another hosted user must use
+                    # the remote queue and the smarthost; inbound local mail
+                    # (LMTP/MX) must stay on the local queue.
+                    "route": {
+                        "match": {
+                            "0": {
+                                "if": (
+                                    "source == 'authenticated' && "
+                                    "is_local_domain(rcpt_domain)"
+                                ),
+                                "then": f"'{_SMARTHOST_ROUTE_NAME}'",
+                            },
+                            "1": {
+                                "if": "is_local_domain(rcpt_domain)",
+                                "then": "'local'",
+                            },
+                        },
+                        "else": f"'{_SMARTHOST_ROUTE_NAME}'",
+                    },
+                    "schedule": {
+                        # The schedule is evaluated before the message's
+                        # authenticated flag is set, so it cannot distinguish
+                        # submission from inbound mail. Keep all normal mail on
+                        # the remote queue and let the source-aware route make
+                        # the local-vs-smarthost decision at delivery time.
+                        "match": {
+                            "0": {"if": "source == 'dsn'", "then": "'dsn'"},
+                            "1": {
+                                "if": "source == 'report'",
+                                "then": "'report'",
+                            },
+                        },
+                        "else": "'remote'",
+                    },
+                },
             },
             {
                 "@type": "update",

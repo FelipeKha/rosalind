@@ -44,6 +44,7 @@ class ProvisioningDetails:
     s3_secret_ref: str | None = None
     object_prefix: str | None = None
     config_ref: str | None = None
+    config_version: int | None = None
 
 
 class MailEnvironmentRegistry(Protocol):

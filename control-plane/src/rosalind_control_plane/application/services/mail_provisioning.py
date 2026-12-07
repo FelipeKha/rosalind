@@ -40,6 +40,7 @@ from rosalind_control_plane.application.ports.stalwart import (
     StalwartTlsMaterial,
 )
 from rosalind_control_plane.domain.mail import (
+    CURRENT_MAIL_CONFIG_VERSION,
     MailEnvironment,
     MailEnvironmentStatus,
     validate_transition,
@@ -201,7 +202,7 @@ class MailProvisioningService:
             raise MailProvisioningError(
                 f"environment {environment_id} is not ready to upgrade"
             )
-        if environment.lmtp_host is not None:
+        if environment.config_version >= CURRENT_MAIL_CONFIG_VERSION:
             return environment
         names = _Names(self._prefix, environment.environment_id)
         labels = self._labels(environment)
@@ -345,6 +346,7 @@ class MailProvisioningService:
                 s3_secret_ref=persistence.s3_secret_ref,
                 object_prefix=persistence.object_prefix,
                 config_ref=plan.config_ref,
+                config_version=CURRENT_MAIL_CONFIG_VERSION,
             ),
         )
         self._registry.record_readiness(

@@ -265,6 +265,9 @@ class MailEnvironment(Base):
     s3_secret_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
     object_prefix: Mapped[str | None] = mapped_column(Text, nullable=True)
     config_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    config_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     provisioning_operation_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_readiness_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

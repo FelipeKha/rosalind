@@ -25,5 +25,5 @@ class MailUpgradeCandidate:
 
 
 class MailUpgradeRepository(Protocol):
-    def list_pending(self) -> tuple[MailUpgradeCandidate, ...]:
-        """Return ready environments that still lack an LMTP route."""
+    def list_pending(self, *, min_version: int) -> tuple[MailUpgradeCandidate, ...]:
+        """Return ready environments whose rendered plan is out of date."""

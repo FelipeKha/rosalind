@@ -45,6 +45,23 @@ outbound delivery.
 - LMTP must be exempted from the SMTP AUTH requirement with
   `MtaStageAuth.require = local_port != 25 && protocol != 'lmtp'`; otherwise
   final delivery fails with `503 5.5.1 You must authenticate first`.
+- Stalwart's RCPT stage rejects unknown recipients in a hosted domain unless the
+  **Domain** allows relaying unknown recipients. The plan sets
+  `Domain.allowRelaying = true`, which is Stalwart's split-delivery mode: an
+  authenticated submission to another user's address is accepted and relayed to
+  that user's Stalwart. The Postfix ingress remains the inbound recipient
+  validator, so this does not open unknown-recipient backscatter on the MX path.
+- Stalwart assigns recipients to virtual queues via the *schedule* expression,
+  independently of the route. The default `local` schedule delivers directly to
+  local mailboxes, bypassing the route. The schedule is evaluated at RCPT time,
+  before the message's authenticated flag is set, so it cannot distinguish a
+  submission from inbound mail. The plan therefore keeps normal mail on the
+  **remote** queue and makes the local-vs-smarthost decision in the source-aware
+  *route*, which is evaluated at delivery when the flag is available. Without
+  this, JMAP sends to another hosted user fail with `550 5.1.1` from local
+  delivery.
+- The rendered plan carries `CURRENT_MAIL_CONFIG_VERSION`; bumping it makes the
+  reconciler re-apply the plan to ready environments without manual SQL.
 - Client certificates require implicit TLS, so the LMTP listener uses
   `implicitTls` and Postfix uses `lmtp_tls_wrappermode`.
 - The local `admin` account carries no password. Recovery access uses the

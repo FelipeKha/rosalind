@@ -101,6 +101,7 @@ def test_render_writes_config_and_plan(tmp_path: Path) -> None:
 
     domain = next(line for line in lines if line.get("object") == "Domain")
     assert domain["value"]["domain"]["name"] == "rosalind.test"
+    assert domain["value"]["domain"]["allowRelaying"] is True
 
     blob = next(line for line in lines if line.get("object") == "BlobStore")
     assert blob["value"]["bucket"] == persistence.s3_bucket
@@ -136,7 +137,18 @@ def test_render_writes_config_and_plan(tmp_path: Path) -> None:
     strategy = next(
         line for line in lines if line.get("object") == "MtaOutboundStrategy"
     )
-    assert strategy["value"]["route"] == {"else": "'smarthost'"}
+    route = strategy["value"]["route"]
+    assert (
+        route["match"]["0"]["if"]
+        == "source == 'authenticated' && is_local_domain(rcpt_domain)"
+    )
+    assert route["match"]["0"]["then"] == "'smarthost'"
+    assert route["match"]["1"]["then"] == "'local'"
+    assert route["else"] == "'smarthost'"
+    schedule = strategy["value"]["schedule"]
+    assert schedule["match"]["0"]["then"] == "'dsn'"
+    assert schedule["match"]["1"]["then"] == "'report'"
+    assert schedule["else"] == "'remote'"
     auth = next(line for line in lines if line.get("object") == "MtaStageAuth")
     assert auth["value"]["require"] == {
         "else": "local_port != 25 && protocol != 'lmtp'"

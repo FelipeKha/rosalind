@@ -21,6 +21,7 @@ from rosalind_control_plane.application.services.mail_provisioning import (
 )
 from rosalind_control_plane.composition import build_mail_provisioning_service
 from rosalind_control_plane.config import settings
+from rosalind_control_plane.domain.mail import CURRENT_MAIL_CONFIG_VERSION
 from rosalind_control_plane.orchestration.contracts import (
     MailEnvironmentOutcome,
     MailLifecycleInput,
@@ -45,7 +46,7 @@ def upgrade_mail_environments() -> int:
     service = build_mail_provisioning_service()
     upgrades = ControlMailUpgrades(settings.control_database_url)
     upgraded = 0
-    for candidate in upgrades.list_pending():
+    for candidate in upgrades.list_pending(min_version=CURRENT_MAIL_CONFIG_VERSION):
         local_part, _, domain = candidate.mail_address.lower().partition("@")
         if not local_part or domain != settings.mail_domain:
             logger.warning(

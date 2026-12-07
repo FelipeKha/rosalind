@@ -17,7 +17,7 @@ _SELECT_PENDING = text(
     "FROM control.mail_environments m "
     "JOIN control.principals p ON p.account_id = m.account_id "
     "WHERE m.status = 'ready' "
-    "AND m.lmtp_host IS NULL "
+    "AND m.config_version < :min_version "
     "AND p.mail_address IS NOT NULL "
     "ORDER BY m.environment_id, p.created_at"
 )
@@ -27,9 +27,13 @@ class ControlMailUpgrades:
     def __init__(self, control_database_url: str, engine: Engine | None = None) -> None:
         self._engine = engine or create_engine(control_database_url, pool_pre_ping=True)
 
-    def list_pending(self) -> tuple[MailUpgradeCandidate, ...]:
+    def list_pending(self, *, min_version: int) -> tuple[MailUpgradeCandidate, ...]:
         with self._engine.connect() as connection:
-            rows = connection.execute(_SELECT_PENDING).mappings().all()
+            rows = (
+                connection.execute(_SELECT_PENDING, {"min_version": min_version})
+                .mappings()
+                .all()
+            )
         return tuple(
             MailUpgradeCandidate(
                 environment_id=row["environment_id"],

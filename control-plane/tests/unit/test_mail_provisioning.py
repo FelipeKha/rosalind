@@ -30,6 +30,7 @@ from rosalind_control_plane.application.services.mail_provisioning import (
     MailProvisioningService,
 )
 from rosalind_control_plane.domain.mail import (
+    CURRENT_MAIL_CONFIG_VERSION,
     MailEnvironment,
     MailEnvironmentStatus,
     RuntimeType,
@@ -536,7 +537,7 @@ def test_upgrade_recreates_container_and_sets_lmtp_route() -> None:
     service, registry, _, runtime = _service()
     environment = service.provision(_request())
     registry.environments[environment.environment_id] = replace(
-        environment, lmtp_host=None, lmtp_port=None
+        environment, lmtp_host=None, lmtp_port=None, config_version=0
     )
     runtime.calls.clear()
 
@@ -546,16 +547,17 @@ def test_upgrade_recreates_container_and_sets_lmtp_route() -> None:
     assert upgraded.status is MailEnvironmentStatus.READY
     assert upgraded.lmtp_host == name
     assert upgraded.lmtp_port == 24
+    assert upgraded.config_version == CURRENT_MAIL_CONFIG_VERSION
     assert ("remove", name) in runtime.calls
     assert ("container", name) in runtime.calls
 
 
-def test_upgrade_is_noop_once_lmtp_route_exists() -> None:
+def test_upgrade_is_noop_once_config_is_current() -> None:
     service, _, _, runtime = _service()
     environment = service.provision(_request())
     runtime.calls.clear()
 
     result = service.upgrade(environment.environment_id, _request().identity)
 
-    assert result.lmtp_host is not None
+    assert result.config_version == CURRENT_MAIL_CONFIG_VERSION
     assert runtime.calls == []

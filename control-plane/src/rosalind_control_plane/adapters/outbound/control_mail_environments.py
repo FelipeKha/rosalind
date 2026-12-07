@@ -122,6 +122,8 @@ class ControlMailEnvironmentRegistry:
             row.s3_secret_ref = details.s3_secret_ref
             row.object_prefix = details.object_prefix
             row.config_ref = details.config_ref
+            if details.config_version is not None:
+                row.config_version = details.config_version
             session.commit()
 
     def update_status(
@@ -174,6 +176,7 @@ def _to_domain(row: MailEnvironmentRow) -> MailEnvironment:
         s3_secret_ref=row.s3_secret_ref,
         object_prefix=row.object_prefix,
         config_ref=row.config_ref,
+        config_version=row.config_version,
         provisioning_operation_id=row.provisioning_operation_id,
         last_readiness_at=row.last_readiness_at,
         last_readiness_ok=row.last_readiness_ok,

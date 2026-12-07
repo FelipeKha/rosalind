@@ -204,12 +204,14 @@ def test_pending_upgrades_only_include_ready_envs_without_lmtp() -> None:
         )
         registry.update_details(
             new.environment_id,
-            ProvisioningDetails(lmtp_host="rosalind-mail-new", lmtp_port=24),
+            ProvisioningDetails(
+                lmtp_host="rosalind-mail-new", lmtp_port=24, config_version=2
+            ),
         )
         registry.update_status(old.environment_id, MailEnvironmentStatus.READY)
         registry.update_status(new.environment_id, MailEnvironmentStatus.READY)
 
-        pending = ControlMailUpgrades(url).list_pending()
+        pending = ControlMailUpgrades(url).list_pending(min_version=2)
 
         assert [candidate.environment_id for candidate in pending] == [
             old.environment_id
