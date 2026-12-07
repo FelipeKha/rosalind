@@ -1,6 +1,8 @@
 {
   "realm": "rosalind",
   "enabled": true,
+  "sslRequired": "none",
+  "eventsEnabled": true,
   "registrationAllowed": true,
   "registrationEmailAsUsername": true,
   "editUsernameAllowed": false,
@@ -43,15 +45,20 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "attributes": {
-        "pkce.code.challenge.method": "S256"
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://app.rosalind.test/*"
       },
       "redirectUris": [
         "http://localhost:3000/*",
-        "http://127.0.0.1:3000/*"
+        "http://127.0.0.1:3000/*",
+        "http://app.rosalind.test/*",
+        "https://app.rosalind.test/*"
       ],
       "webOrigins": [
         "http://localhost:3000",
-        "http://127.0.0.1:3000"
+        "http://127.0.0.1:3000",
+        "http://app.rosalind.test",
+        "https://app.rosalind.test"
       ],
       "defaultClientScopes": [
         "basic",
@@ -60,11 +67,27 @@
         "profile",
         "roles",
         "email",
-        "rosalind-audience"
+        "rosalind-audience",
+        "rosalind-control-audience"
       ],
       "optionalClientScopes": [
         "rag:query",
         "retrieval:search"
+      ],
+      "protocolMappers": [
+        {
+          "name": "email-verified",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "email_verified",
+            "claim.value": "true",
+            "jsonType.label": "boolean",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
       ]
     },
     {
@@ -133,11 +156,15 @@
       },
       "redirectUris": [
         "http://localhost:8081/*",
-        "http://127.0.0.1:8081/*"
+        "http://127.0.0.1:8081/*",
+        "http://mail.rosalind.test/*",
+        "https://mail.rosalind.test/*"
       ],
       "webOrigins": [
         "http://localhost:8081",
-        "http://127.0.0.1:8081"
+        "http://127.0.0.1:8081",
+        "http://mail.rosalind.test",
+        "https://mail.rosalind.test"
       ],
       "defaultClientScopes": [
         "basic",
@@ -149,6 +176,21 @@
         "urn:ietf:params:oauth:scope:mail",
         "mail:read",
         "mail:send"
+      ],
+      "protocolMappers": [
+        {
+          "name": "email-verified",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "email_verified",
+            "claim.value": "true",
+            "jsonType.label": "boolean",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
       ]
     },
     {

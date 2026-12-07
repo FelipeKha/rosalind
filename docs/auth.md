@@ -159,7 +159,7 @@ Authentication is implemented; authorization is partially implemented.
 
 | Variable | Default | Description |
 |---|---|---|
-| `ROSALIND_KEYCLOAK_URL` | `http://localhost:8080` | Keycloak base URL |
+| `ROSALIND_KEYCLOAK_URL` | `https://auth.rosalind.test` | Keycloak base URL |
 | `ROSALIND_KEYCLOAK_REALM` | `rosalind` | Realm name |
 | `ROSALIND_KEYCLOAK_AUDIENCE` | `rosalind` | Expected `aud` in tokens |
 | `ROSALIND_KEYCLOAK_CLIENT_ID` | `rosalind-cli` | Public client id (CLI) |
@@ -173,6 +173,91 @@ Recommended: log a prominent warning at startup when it is off, and refuse to
 start with it off in a production environment.
 
 ## Keycloak realm and docker-compose
+
+The local mail stack puts every browser-facing origin under `*.rosalind.test`
+behind the Caddy dev edge:
+
+| Origin | Purpose |
+|---|---|
+| `https://rosalind.test` | landing page (`rosalind-web/`) |
+| `https://app.rosalind.test` | onboarding app (`rosalind-app/`) + `/api` |
+| `https://auth.rosalind.test` | Keycloak (SSO and issuer) |
+| `https://mail.rosalind.test` | Bulwark webmail |
+| `https://jmap.rosalind.test` | JMAP gateway |
+
+Add this line to `/etc/hosts`; `just doctor` validates the edge and prints it if
+it is missing:
+
+```text
+127.0.0.1 rosalind.test app.rosalind.test auth.rosalind.test mail.rosalind.test jmap.rosalind.test
+```
+
+Dev runs with `sslRequired=none` behind the local Caddy HTTPS edge, and with
+Keycloak registration events enabled (`REGISTER`/`REGISTER_ERROR`); production
+must use HTTPS and disable the dev event logging.
+
+### Local HTTPS and CA trust
+
+The browser-facing stack must be HTTPS because the Keycloak JS adapter uses
+Web Crypto for PKCE/state; `http://app.rosalind.test` is not a secure context.
+Use mkcert and trust its local CA (`mkcert -install`), then place the generated
+`rosalind.test+1.pem`/`rosalind.test+1-key.pem` in `infra/caddy/certs/`.
+
+The Caddy edge terminates TLS for every `*.rosalind.test` origin. Because mail
+and control-plane containers also call `https://auth.rosalind.test`
+server-side, keep the mkcert root CA at:
+
+- `infra/caddy/certs/rootCA.pem` (mounted as `/certs/rootCA.pem`)
+- `~/.rosalind/ca/rootCA.pem` (used by per-user Stalwart pods)
+
+The control-plane API, JMAP gateway and Bulwark set `SSL_CERT_FILE` or
+`NODE_EXTRA_CA_CERTS`; the Stalwart runtime mounts the CA and sets
+`SSL_CERT_FILE`. `just up`/`just reset-dev` refresh the `~/.rosalind` copy, and
+`just doctor` checks the HTTPS endpoints using the CA bundle.
+
+### Browser onboarding and token audiences
+
+The onboarding app reuses the public **`rosalind-web`** Keycloak client (PKCE
+`S256`) rather than creating a second browser client. Its default client scopes
+include `rosalind-control-audience`, so the app's access token is accepted by
+the control-plane API:
+
+- control-plane API audience: `rosalind-control-api`;
+- required scope: `rosalind-control-audience`;
+- the API JIT-creates the control account/principal, starts
+  `ProvisionMailEnvironmentWorkflow`, and exposes `ensure`/`status` at
+  `https://app.rosalind.test/api/mail/onboarding/*`;
+- the app polls until `ready`, then redirects to `https://mail.rosalind.test`.
+
+The portal token is **not** a JMAP token and is never passed to Bulwark.
+Bulwark performs its own SSO flow and receives a `stalwart-mail` audience token
+from the `bulwark-webmail` client.
+
+### Browser Keycloak adapter
+
+Keycloak 26 no longer serves the legacy `/js/keycloak.js` adapter. The
+onboarding app vendors the official `keycloak-js@26.2.5` package instead:
+
+- `rosalind-app/keycloak.js` (ES module, with `deprecations.js`);
+- `rosalind-app/keycloak.LICENSE.txt` (Apache-2.0);
+- loaded locally by the app module via `import Keycloak from "/keycloak.js"`.
+
+Do not point the app back at `https://auth.rosalind.test/js/keycloak.js`; that
+path returns 404 in Keycloak 26. `just doctor` checks that
+`https://app.rosalind.test/keycloak.js` is the adapter rather than the app's
+`index.html` fallback.
+
+Sign-in is explicit (**Sign in** / **Create account**); the app does not use
+silent `check-sso` or `login-required`. Sign-out performs a full Keycloak
+logout. The `rosalind-web` client carries
+`post.logout.redirect.uris=https://app.rosalind.test/*` so Keycloak returns the
+user to the app after logout.
+
+Rosalind owns `@rosalind.test` addresses, so the `email-verified` hardcoded
+claim mapper on `rosalind-web` and `bulwark-webmail` asserts
+`email_verified=true`. The stock `email` scope still maps the user's
+`emailVerified` property for other clients; this mapper only changes the
+first-party mailbox clients.
 
 The realm and clients are imported from `keycloak/rosalind-realm.json` on
 container start (`start-dev --import-realm`), so no manual admin-console setup
@@ -208,8 +293,12 @@ tokens — and Rosalind requires `sub`.
 
 Registration uses **email as username** (`registrationEmailAsUsername: true`,
 `editUsernameAllowed: false`): the registration form asks for first name, last
-name, email, and password (no separate username field), and the Keycloak
-username is derived from the email address.
+name, password, and a **mailbox local part** (not a full email). The custom
+login theme appends the fixed domain `@rosalind.test` before submitting, so the
+Keycloak username and the user's mailbox address are the same. No external email
+is required or verified. The server-side user profile enforces the domain, the
+lowercase local-part format, and reserved names. The chosen address becomes the
+Keycloak username and the Stalwart account address.
 
 ## Production deployment
 

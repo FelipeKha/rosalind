@@ -70,6 +70,7 @@ KEYCLOAK_REALM = "rosalind"
 KEYCLOAK_CLIENT_ID = "rosalind-cli"
 KEYCLOAK_INTERNAL_URL = "http://keycloak:8080"
 KEYCLOAK_REALM_FILE = REPO_ROOT / "keycloak" / "rosalind-realm.json"
+KEYCLOAK_USER_PROFILE_FILE = REPO_ROOT / "keycloak" / "user-profile.json"
 
 SPLIT_DB_PREFIX = "rosalind_split_"
 SPLIT_BUCKET_PREFIX = "rosalind-split-"
@@ -418,6 +419,7 @@ def keycloak_stack(network: Network) -> Iterator[KeycloakStack]:
         host_url = f"http://{host}:{port}"
         _wait_for_keycloak(host_url)
         _disable_keycloak_ssl(container)
+        _apply_user_profile(host_url)
         yield KeycloakStack(
             internal_url=KEYCLOAK_INTERNAL_URL,
             host_url=host_url,
@@ -439,6 +441,17 @@ def _keycloak_admin_token(host_url: str) -> str:
     )
     assert response.status_code == 200, response.text
     return response.json()["access_token"]
+
+
+def _apply_user_profile(host_url: str) -> None:
+    profile = json.loads(KEYCLOAK_USER_PROFILE_FILE.read_text())
+    response = httpx.put(
+        f"{host_url}/admin/realms/{KEYCLOAK_REALM}/users/profile",
+        headers={"Authorization": f"Bearer {_keycloak_admin_token(host_url)}"},
+        json=profile,
+        timeout=30.0,
+    )
+    assert response.status_code in (200, 204), response.text
 
 
 def _create_keycloak_user(host_url: str, email: str, password: str) -> str:
@@ -581,7 +594,7 @@ def split_account(
     split_bucket: str,
     s3_endpoint: str,
 ) -> Iterator[SplitAccount]:
-    email = f"split-e2e-{uuid.uuid4().hex[:12]}@example.test"
+    email = f"split-e2e-{uuid.uuid4().hex[:12]}@rosalind.test"
     password = secrets.token_urlsafe(24)
     user_id = _create_keycloak_user(keycloak_stack.host_url, email, password)
     token_response = _keycloak_user_token(keycloak_stack.host_url, email, password)

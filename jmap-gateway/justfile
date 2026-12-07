@@ -1,0 +1,24 @@
+# Rosalind JMAP Gateway — task runner
+
+set dotenv-load := true
+
+default:
+    @just --list
+
+install:
+    uv sync
+
+format:
+    uv run ruff format .
+
+lint:
+    uv run ruff format --check .
+    uv run ruff check .
+
+typecheck:
+    uv run mypy .
+
+test:
+    uv run pytest
+
+check: lint typecheck test

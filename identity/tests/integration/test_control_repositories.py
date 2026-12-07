@@ -31,6 +31,7 @@ CREATE TABLE control.principals (
     issuer TEXT NOT NULL,
     subject TEXT NOT NULL,
     account_id UUID NOT NULL REFERENCES control.accounts(account_id),
+    mail_address TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (issuer, subject)
 );
@@ -113,6 +114,37 @@ def test_resolve_or_provision_is_idempotent(control_url: str) -> None:
 
     assert first.account_id == second.account_id
     assert first.status is AccountStatus.ACTIVE
+
+
+def test_mail_address_is_stored_once(control_url: str) -> None:
+    repository = ControlAccountRepository(control_database_url=control_url)
+
+    account = repository.resolve_or_provision(
+        "issuer", "subject-1", mail_address="Alice@Rosalind.Test"
+    )
+    engine = create_engine(control_url)
+    with engine.connect() as connection:
+        stored = connection.execute(
+            text(
+                "SELECT mail_address FROM control.principals "
+                "WHERE issuer = 'issuer' AND subject = 'subject-1'"
+            )
+        ).scalar_one()
+    assert stored == "alice@rosalind.test"
+
+    again = repository.resolve_or_provision(
+        "issuer", "subject-1", mail_address="other@rosalind.test"
+    )
+    assert again.account_id == account.account_id
+    with engine.connect() as connection:
+        stored = connection.execute(
+            text(
+                "SELECT mail_address FROM control.principals "
+                "WHERE issuer = 'issuer' AND subject = 'subject-1'"
+            )
+        ).scalar_one()
+    assert stored == "alice@rosalind.test"
+    engine.dispose()
 
 
 def test_suspended_account_is_reported(control_url: str) -> None:

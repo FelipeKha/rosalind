@@ -1,7 +1,7 @@
 """Resolve validated identities and environments from the control schema.
 
 The control plane owns ``control.accounts``, ``control.principals`` and
-``control.environments`` (migrations live in the database-management service).
+``control.environments`` (migrations live in the control-plane service).
 This adapter uses narrow SQL so compute services need no import dependency on
 that service. It stores no credentials: environment resolution returns a secret
 reference, never a password.
@@ -19,14 +19,21 @@ from rosalind_identity.domain.errors import (
     EnvironmentNotActiveError,
     EnvironmentNotFoundError,
     EnvironmentNotOwnedError,
+    MailEnvironmentNotFoundError,
+    MailEnvironmentNotReadyError,
 )
 from rosalind_identity.domain.models import (
     Account,
     AccountStatus,
     ResolvedEnvironment,
+    ResolvedMailEnvironment,
 )
 
-__all__ = ["ControlAccountRepository", "ControlEnvironmentRepository"]
+__all__ = [
+    "ControlAccountRepository",
+    "ControlEnvironmentRepository",
+    "ControlMailEnvironmentRepository",
+]
 
 _SELECT_ACCOUNT = text(
     "SELECT a.account_id, a.status FROM control.accounts a "
@@ -38,8 +45,13 @@ _INSERT_ACCOUNT = text(
     "VALUES (:account_id, 'active', now())"
 )
 _INSERT_PRINCIPAL = text(
-    "INSERT INTO control.principals (issuer, subject, account_id, created_at) "
-    "VALUES (:issuer, :subject, :account_id, now())"
+    "INSERT INTO control.principals "
+    "(issuer, subject, account_id, mail_address, created_at) "
+    "VALUES (:issuer, :subject, :account_id, :mail_address, now())"
+)
+_UPDATE_PRINCIPAL_MAIL_ADDRESS = text(
+    "UPDATE control.principals SET mail_address = :mail_address "
+    "WHERE issuer = :issuer AND subject = :subject AND mail_address IS NULL"
 )
 _SELECT_ENVIRONMENT = text(
     "SELECT environment_id, user_id, deployment_type, database_name, "
@@ -52,6 +64,12 @@ _SELECT_DEFAULT_ENVIRONMENT = text(
     "FROM control.environments "
     "WHERE user_id = :account_id AND status = 'active' "
     "ORDER BY created_at LIMIT 1"
+)
+_SELECT_MAIL_ENVIRONMENT = text(
+    "SELECT environment_id, status, private_endpoint "
+    "FROM control.mail_environments "
+    "WHERE account_id = :account_id AND status <> 'deleted' "
+    "ORDER BY created_at DESC LIMIT 1"
 )
 
 
@@ -82,12 +100,19 @@ class ControlAccountRepository:
     def resolve(self, issuer: str, subject: str) -> uuid.UUID:
         return self.resolve_or_provision(issuer, subject).account_id
 
-    def resolve_or_provision(self, issuer: str, subject: str) -> Account:
+    def resolve_or_provision(
+        self, issuer: str, subject: str, mail_address: str | None = None
+    ) -> Account:
+        mail_address = (
+            mail_address.strip().lower() if mail_address is not None else None
+        )
         if issuer == self._dev_issuer and self._dev_account_id is not None:
             return Account(account_id=self._dev_account_id, status=AccountStatus.ACTIVE)
 
         existing = self.get(issuer, subject)
         if existing is not None:
+            if mail_address:
+                self._store_mail_address(issuer, subject, mail_address)
             return existing
         if not self._provision:
             raise LookupError(f"no account for issuer={issuer!r}")
@@ -102,6 +127,7 @@ class ControlAccountRepository:
                         "issuer": issuer,
                         "subject": subject,
                         "account_id": account_id,
+                        "mail_address": mail_address,
                     },
                 )
         except IntegrityError:
@@ -110,6 +136,17 @@ class ControlAccountRepository:
                 raise
             return raced
         return Account(account_id=account_id, status=AccountStatus.ACTIVE)
+
+    def _store_mail_address(self, issuer: str, subject: str, mail_address: str) -> None:
+        with self._engine.begin() as connection:
+            connection.execute(
+                _UPDATE_PRINCIPAL_MAIL_ADDRESS,
+                {
+                    "issuer": issuer,
+                    "subject": subject,
+                    "mail_address": mail_address,
+                },
+            )
 
     def get(self, issuer: str, subject: str) -> Account | None:
         with self._engine.connect() as connection:
@@ -192,3 +229,35 @@ class ControlEnvironmentRepository:
                 .first()
             )
         return dict(row) if row is not None else None
+
+
+class ControlMailEnvironmentRepository:
+    """Resolve an account's routable mail environment, failing closed."""
+
+    def __init__(
+        self,
+        *,
+        control_database_url: str,
+        engine: Engine | None = None,
+    ) -> None:
+        self._engine = engine or create_engine(control_database_url, pool_pre_ping=True)
+
+    def resolve_ready(self, account_id: uuid.UUID) -> ResolvedMailEnvironment:
+        with self._engine.connect() as connection:
+            row = (
+                connection.execute(_SELECT_MAIL_ENVIRONMENT, {"account_id": account_id})
+                .mappings()
+                .first()
+            )
+        if row is None:
+            raise MailEnvironmentNotFoundError(str(account_id))
+
+        status = str(row["status"])
+        endpoint = row["private_endpoint"]
+        if status != "ready" or not endpoint:
+            raise MailEnvironmentNotReadyError(f"mail environment is {status}")
+        return ResolvedMailEnvironment(
+            environment_id=uuid.UUID(str(row["environment_id"])),
+            private_endpoint=str(endpoint),
+            status=status,
+        )

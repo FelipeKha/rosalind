@@ -18,11 +18,40 @@ default:
 # ==============================================================================
 
 up:
+    [ -f infra/caddy/certs/rootCA.pem ] && { mkdir -p "$HOME/.rosalind/ca"; cp infra/caddy/certs/rootCA.pem "$HOME/.rosalind/ca/rootCA.pem"; } || true
+    docker compose up -d --wait postgres seaweedfs keycloak-db keycloak mail-postgres mail-seaweedfs temporal-postgres temporal temporal-ui
+    ./keycloak/scripts/bootstrap-dev.sh
     docker compose up -d
+    @./scripts/doctor.sh || true
 
-# Seed local beta users and the Bulwark OAuth/session secrets.
+# Diagnose the local stack (rosalind.test edge, Keycloak, gateway, Bulwark, onboarding API)
+doctor:
+    ./scripts/doctor.sh
+
+# Show onboarding API logs
+app-logs:
+    docker compose logs -f control-plane-api
+
+# Rebuild/restart the local edge and onboarding API
+edge-up:
+    docker compose up -d --build control-plane-api caddy
+
+edge-down:
+    docker compose stop caddy control-plane-api
+
+# Configure Keycloak clients and write the Bulwark OAuth/session secrets.
 keycloak-bootstrap:
     ./keycloak/scripts/bootstrap-dev.sh
+
+# Show recent Keycloak registration errors (dev)
+keycloak-events:
+    docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080 --realm master --user "${KEYCLOAK_ADMIN_USER:-admin}" --password "${KEYCLOAK_ADMIN_PASSWORD:-admin}" >/dev/null
+    docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh get events -r rosalind -q type=REGISTER_ERROR --fields type,error,time,clientId,userId
+
+# DESTRUCTIVE: reset all dev mail environments, control identities, Keycloak
+# users and Bulwark sessions. Rosalind raw-data volumes are preserved.
+reset-dev *ARGS:
+    ./scripts/reset-dev.sh {{ARGS}}
 
 down:
     docker compose down
@@ -31,82 +60,33 @@ migrate:
     cd backend && just migrate
 
 dev:
-    docker compose up -d
+    just up
     cd backend && uv sync --group ml
     cd backend && just migrate
     cd backend && just serve
 dev-mcp:
-    docker compose up -d
+    just up
     cd backend && uv sync --group ml
     cd backend && just migrate
     cd backend && just mcp-serve
 
 
 # ==============================================================================
-# Local email server + Bulwark
+# Mail environments + Bulwark
 # ==============================================================================
 
-# Start the mail stack (provisions accounts on first run)
-mail-up:
-    cd email-server && just up
-
-# Stop the mail stack (keeps volumes)
-mail-down:
-    cd email-server && just down
-
-# Force (re)provisioning of Stalwart domains, accounts and listeners
-mail-init:
-    cd email-server && just init
-
-mail-logs:
-    cd email-server && just logs
-
-mail-smoke:
-    cd email-server && just smoke
-
-# Prove Stalwart accepts Keycloak tokens over IMAP/SMTP XOAUTH2
-mail-oauth-smoke:
-    cd email-server && just oauth-smoke
-
-# Enable Keycloak as the Stalwart authentication directory
-mail-enable-oidc:
-    cd email-server && just enable-oidc
-
-# Enable browser-facing JMAP CORS for Bulwark
-mail-enable-bulwark:
-    cd email-server && just enable-bulwark
-
-# Generate the dev TLS certificate required for XOAUTH2
-mail-certs:
-    cd email-server && just certs
-
-# Provision the read-only JMAP credential used by source-integration.
-# Run this before enabling OIDC if re-provisioning an existing stack.
-mail-integration-credential *ARGS:
-    cd email-server && just integration-credential {{ARGS}}
-
-# Delete all local email data (irreversible)
-mail-reset:
-    cd email-server && just reset
-
-mail-check:
-    cd email-server && just check
-
-# Start Keycloak, the mail stack, then Bulwark
-mail-dev:
-    docker compose up -d
-    ./keycloak/scripts/bootstrap-dev.sh
-    cd email-server && just up
-    cd bulwark && just up
+# Show running per-user Stalwart environments
+mail-ps:
+    docker ps --filter name=rosalind-mail-
 
 bulwark-up:
-    cd bulwark && just up
+    docker compose up -d bulwark
 
 bulwark-down:
-    cd bulwark && just down
+    docker compose stop bulwark
 
 bulwark-logs:
-    cd bulwark && just logs
+    docker compose logs -f bulwark
 
 bulwark-smoke:
     cd bulwark && just smoke
@@ -172,16 +152,17 @@ source-integration-test:
 source-integration-check:
     cd source-integration && just check
 
-# Read-only JMAP probe against the local Stalwart stack
+# Read-only JMAP probe. Requires ROSALIND_SI_JMAP_BASE_URL/USERNAME/PASSWORD to
+# point at a provisioned mail environment (there is no default local stack).
 source-integration-jmap-probe:
     cd source-integration && just jmap-probe
 
-# Start/stop the local Temporal stack (auto-setup + UI on :8233)
+# Start/stop the shared Temporal stack (auto-setup + UI on :8233)
 source-integration-temporal-up:
-    cd source-integration && just temporal-up
+    docker compose up -d temporal temporal-ui
 
 source-integration-temporal-down:
-    cd source-integration && just temporal-down
+    docker compose stop temporal temporal-ui
 
 source-integration-worker:
     cd source-integration && just worker
@@ -371,42 +352,67 @@ rag-serve:
 
 
 # ==============================================================================
+# JMAP gateway (identity-bound routing to per-user Stalwart)
+# ==============================================================================
+
+jmap-gateway-install:
+    cd jmap-gateway && uv sync
+
+jmap-gateway-format:
+    cd jmap-gateway && just format
+
+jmap-gateway-lint:
+    cd jmap-gateway && just lint
+
+jmap-gateway-typecheck:
+    cd jmap-gateway && just typecheck
+
+jmap-gateway-test:
+    cd jmap-gateway && just test
+
+jmap-gateway-check:
+    cd jmap-gateway && just check
+
+# Rebuild/restart the gateway (per-user environments attach to it)
+jmap-gateway-up:
+    docker compose up -d --build jmap-gateway
+
+jmap-gateway-down:
+    docker compose stop jmap-gateway
+
+jmap-gateway-logs:
+    docker compose logs -f jmap-gateway
+
+
+# ==============================================================================
 # Database management service (migrations)
 # ==============================================================================
 
-database-management-install:
-    cd database-management && uv sync
+control-plane-install:
+    cd control-plane && uv sync
 
-database-management-format:
-    cd database-management && just format
+control-plane-format:
+    cd control-plane && just format
 
-database-management-lint:
-    cd database-management && just lint
+control-plane-lint:
+    cd control-plane && just lint
 
-database-management-typecheck:
-    cd database-management && just typecheck
+control-plane-typecheck:
+    cd control-plane && just typecheck
 
-database-management-test:
-    cd database-management && just test
+control-plane-test:
+    cd control-plane && just test
 
-database-management-check:
-    cd database-management && just check
+control-plane-check:
+    cd control-plane && just check
 
-database-management-migrate:
-    cd database-management && just migrate
+control-plane-migrate:
+    cd control-plane && just migrate
 
-# Bind a validated Keycloak principal to an existing environment:
-#   just database-management-bind-principal --environment <uuid> --issuer <iss> --subject <sub>
-database-management-bind-principal *ARGS:
-    cd database-management && uv run python -m rosalind_database_management bind-principal {{ARGS}}
-
-# Suspend/reactivate a Rosalind account by internal account id:
-#   just database-management-suspend-account --account <uuid>
-database-management-suspend-account *ARGS:
-    cd database-management && uv run python -m rosalind_database_management suspend-account {{ARGS}}
-
-database-management-activate-account *ARGS:
-    cd database-management && uv run python -m rosalind_database_management activate-account {{ARGS}}
+# Create the control-plane database (if missing) and run its migrations
+control-plane-bootstrap:
+    cd control-plane && uv run python scripts/bootstrap_database.py
+    cd control-plane && just migrate
 
 
 # ==============================================================================
@@ -485,6 +491,9 @@ shfmt:
 
 docker-lint:
     hadolint backend/Dockerfile
+    hadolint control-plane/Dockerfile
+    hadolint control-plane/Dockerfile.api
+    hadolint jmap-gateway/Dockerfile
 
 docker-scan:
     docker build --pull -t rosalind backend
@@ -510,7 +519,8 @@ check:
     just backend-check
     just contracts-check
     just identity-check
-    just database-management-check
+    just control-plane-check
+    just jmap-gateway-check
     just source-integration-check
     just content-processing-check
     just indexing-check
@@ -518,7 +528,6 @@ check:
     just rag-check
     just cli-format
     just cli-check
-    just mail-check
     just bulwark-check
     just shellcheck
     just shfmt
@@ -530,14 +539,14 @@ ci:
     just backend-check
     just contracts-check
     just identity-check
-    just database-management-check
+    just control-plane-check
+    just jmap-gateway-check
     just source-integration-check
     just content-processing-check
     just indexing-check
     just retrieval-check
     just rag-check
     just cli-check
-    just mail-check
     just bulwark-check
     just e2e-test
     just shellcheck

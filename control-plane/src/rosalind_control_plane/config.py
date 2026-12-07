@@ -1,0 +1,93 @@
+"""Service configuration.
+
+All settings are environment-driven (``ROSALIND_DB_*``) with an optional local
+``.env`` file. Database credentials are supplied through connection URLs from
+the environment; secret values are never persisted in the control plane.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="ROSALIND_DB_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    log_level: str = "INFO"
+    log_format: str = "console"
+
+    # Control-plane database: environment registry, releases, run records.
+    control_database_url: str = (
+        "postgresql+psycopg://rosalind:rosalind@localhost:5432/rosalind_control"
+    )
+
+    # Administrative connection used to provision per-user databases.
+    database_admin_url: str = (
+        "postgresql+psycopg://rosalind:rosalind@localhost:5432/postgres"
+    )
+    environment_database_prefix: str = "rosalind_env_"
+
+    # Root of the bundled per-service migration environments in the migrator
+    # image (``<catalog_root>/<component_key>``).
+    catalog_root: str = "/app/migrations"
+
+    # How long a migration runner waits for the per-database advisory lock.
+    migration_lock_timeout_seconds: float = 30.0
+
+    # Temporal orchestrator (shared cluster; not the schema source of truth).
+    temporal_address: str = "127.0.0.1:7233"
+    temporal_namespace: str = "default"
+    temporal_task_queue: str = "migrations"
+
+    # Mail environments: one Stalwart pod per user, backed by a dedicated
+    # PostgreSQL database and S3 bucket. The control plane stores references,
+    # never credential values.
+    mail_image: str = "stalwartlabs/stalwart:v1.2.2"
+    mail_cli_image: str = "stalwartlabs/cli:2.0.1"
+    mail_domain: str = "rosalind.test"
+    mail_audience: str = "stalwart-mail"
+    mail_container_prefix: str = "rosalind-mail"
+    mail_gateway_container: str = "rosalind-jmap-gateway"
+    mail_config_root: str = str(Path.home() / ".rosalind" / "mail" / "config")
+    secret_root: str = str(Path.home() / ".rosalind" / "secrets")
+    mail_database_admin_url: str = (
+        "postgresql+psycopg://rosalind_mail:rosalind_mail@localhost:5433/postgres"
+    )
+    mail_postgres_cluster_id: str = "mail-local"
+    mail_postgres_host: str = "host.docker.internal"
+    mail_postgres_port: int = 5433
+    mail_s3_endpoint: str = "http://host.docker.internal:8334"
+    mail_s3_admin_endpoint: str = "http://localhost:8334"
+    mail_s3_access_key: str = "rosalind_mail"
+    mail_s3_secret_key: str = "rosalind_mail"
+    mail_s3_region: str = "us-east-1"
+    mail_readiness_timeout_seconds: float = 60.0
+    mail_readiness_poll_seconds: float = 1.0
+    mail_oneshot_timeout_seconds: float = 120.0
+    mail_reconcile_interval_seconds: float = 60.0
+    mail_memory_limit: str | None = None
+    mail_nano_cpus: int | None = None
+    mail_ca_bundle_path: str | None = str(
+        Path.home() / ".rosalind" / "ca" / "rootCA.pem"
+    )
+
+    # User-facing onboarding API. It authenticates with the shared identity
+    # package and starts the same Temporal workflow as the signup reconciler.
+    control_api_issuer: str = "https://auth.rosalind.test/realms/rosalind"
+    control_api_audience: str = "rosalind-control-api"
+    control_api_scope: str = "rosalind-control-audience"
+    control_api_jwks_url: str | None = None
+    portal_keycloak_url: str = "https://auth.rosalind.test"
+    portal_keycloak_realm: str = "rosalind"
+    portal_client_id: str = "rosalind-web"
+    portal_bulwark_url: str = "https://mail.rosalind.test"
+
+
+settings = Settings()

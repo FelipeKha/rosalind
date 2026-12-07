@@ -35,6 +35,46 @@ services:
       timeout: 5s
       retries: 10
 
+  # Shared mail infrastructure. The control plane creates one PostgreSQL
+  # database and one S3 bucket per user; Stalwart containers are dynamic.
+  mail-postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${MAIL_PG_USER:-rosalind_mail}
+      POSTGRES_PASSWORD: ${MAIL_PG_PASSWORD:-rosalind_mail}
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:${MAIL_PG_PORT:-5433}:5432"
+    volumes:
+      - mail_postgres_data:/var/lib/postgresql
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${MAIL_PG_USER:-rosalind_mail} -d postgres",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  mail-seaweedfs:
+    image: chrislusf/seaweedfs:4.48
+    command: server -dir=/data -s3
+    environment:
+      AWS_ACCESS_KEY_ID: ${MAIL_S3_ACCESS_KEY_ID:-rosalind_mail}
+      AWS_SECRET_ACCESS_KEY: ${MAIL_S3_SECRET_KEY:-rosalind_mail}
+    ports:
+      - "127.0.0.1:${MAIL_S3_PORT:-8334}:8333"
+    volumes:
+      - mail_seaweedfs_data:/data
+    healthcheck:
+      test:
+        ["CMD-SHELL", "curl -fsS http://localhost:9333/cluster/healthz >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
+
   keycloak-db:
     image: postgres:18
     environment:
@@ -61,8 +101,11 @@ services:
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
-      KC_HOSTNAME: ${KEYCLOAK_HOSTNAME:-http://host.docker.internal:8080}
+      KC_HOSTNAME: ${KEYCLOAK_HOSTNAME:-https://auth.rosalind.test}
       KC_HOSTNAME_STRICT: "false"
+      KC_HOSTNAME_STRICT_BACKCHANNEL: "false"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: "true"
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://keycloak-db:5432/${KEYCLOAK_DB_NAME:-keycloak}
       KC_DB_USERNAME: ${KEYCLOAK_DB_USER:-keycloak}
@@ -74,6 +117,7 @@ services:
       - "8080:8080"
     volumes:
       - ./keycloak/rosalind-realm.json:/opt/keycloak/data/import/rosalind-realm.json:ro
+      - ./keycloak/themes/rosalind:/opt/keycloak/themes/rosalind:ro
     healthcheck:
       test:
         [
@@ -84,7 +128,289 @@ services:
       timeout: 5s
       retries: 20
 
+  temporal-postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: temporal
+      POSTGRES_DB: temporal
+    volumes:
+      - temporal_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal -d temporal"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  temporal:
+    image: temporalio/auto-setup:1.25.2
+    depends_on:
+      temporal-postgres:
+        condition: service_healthy
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: temporal
+      POSTGRES_SEEDS: temporal-postgres
+    ports:
+      - "127.0.0.1:7233:7233"
+
+  temporal-ui:
+    image: temporalio/ui:2.31.2
+    depends_on:
+      - temporal
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://localhost:8233
+    ports:
+      - "127.0.0.1:8233:8080"
+
+  # Create the control-plane database and apply its migrations before the
+  # gateway/worker start. Idempotent; runs on every `up`.
+  control-plane-migrate:
+    build:
+      context: ./control-plane
+    entrypoint:
+      [
+        "sh",
+        "-c",
+        "python scripts/bootstrap_database.py && alembic upgrade head",
+      ]
+    environment:
+      ROSALIND_DB_CONTROL_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/rosalind_control
+      ROSALIND_DB_DATABASE_ADMIN_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # The Docker socket makes this worker the provisioner (effectively host-root).
+  # Mail config/secrets are bind-mounted at the same absolute path so the host
+  # Docker daemon can mount rendered Stalwart config into per-user containers.
+  control-plane-worker:
+    build:
+      context: ./control-plane
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      ROSALIND_DB_CONTROL_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/rosalind_control
+      ROSALIND_DB_MAIL_DATABASE_ADMIN_URL: postgresql+psycopg://${MAIL_PG_USER:-rosalind_mail}:${MAIL_PG_PASSWORD:-rosalind_mail}@mail-postgres:5432/postgres
+      ROSALIND_DB_MAIL_S3_ADMIN_ENDPOINT: http://mail-seaweedfs:8333
+      ROSALIND_DB_MAIL_POSTGRES_HOST: host.docker.internal
+      ROSALIND_DB_MAIL_POSTGRES_PORT: ${MAIL_PG_PORT:-5433}
+      ROSALIND_DB_MAIL_S3_ENDPOINT: http://host.docker.internal:${MAIL_S3_PORT:-8334}
+      ROSALIND_DB_MAIL_DOMAIN: ${ROSALIND_DB_MAIL_DOMAIN:-rosalind.test}
+      ROSALIND_DB_MAIL_AUDIENCE: ${ROSALIND_DB_MAIL_AUDIENCE:-stalwart-mail}
+      ROSALIND_DB_MAIL_RECONCILE_INTERVAL_SECONDS: ${ROSALIND_DB_MAIL_RECONCILE_INTERVAL_SECONDS:-60}
+      ROSALIND_DB_MAIL_S3_ACCESS_KEY: ${MAIL_S3_ACCESS_KEY_ID:-rosalind_mail}
+      ROSALIND_DB_MAIL_S3_SECRET_KEY: ${MAIL_S3_SECRET_KEY:-rosalind_mail}
+      ROSALIND_DB_MAIL_GATEWAY_CONTAINER: rosalind-jmap-gateway
+      ROSALIND_DB_MAIL_CONFIG_ROOT: ${HOME}/.rosalind/mail/config
+      ROSALIND_DB_MAIL_CA_BUNDLE_PATH: ${HOME}/.rosalind/ca/rootCA.pem
+      ROSALIND_DB_SECRET_ROOT: ${HOME}/.rosalind/secrets
+      ROSALIND_DB_TEMPORAL_ADDRESS: temporal:7233
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${HOME}/.rosalind:${HOME}/.rosalind
+    depends_on:
+      control-plane-migrate:
+        condition: service_completed_successfully
+      temporal:
+        condition: service_started
+      mail-postgres:
+        condition: service_healthy
+      mail-seaweedfs:
+        condition: service_healthy
+
+  # Authenticated onboarding API. It resolves the caller from the shared
+  # identity package, creates the control account/principal on first use, and
+  # starts the existing provisioning workflow. It never talks to Docker.
+  control-plane-api:
+    build:
+      context: .
+      dockerfile: control-plane/Dockerfile.api
+    restart: unless-stopped
+    extra_hosts:
+      - "auth.rosalind.test:host-gateway"
+    environment:
+      ROSALIND_DB_CONTROL_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/rosalind_control
+      ROSALIND_DB_TEMPORAL_ADDRESS: temporal:7233
+      ROSALIND_DB_MAIL_DOMAIN: ${ROSALIND_DB_MAIL_DOMAIN:-rosalind.test}
+      ROSALIND_DB_MAIL_AUDIENCE: ${ROSALIND_DB_MAIL_AUDIENCE:-stalwart-mail}
+      ROSALIND_DB_CONTROL_API_ISSUER: ${ROSALIND_DB_CONTROL_API_ISSUER:-https://auth.rosalind.test/realms/rosalind}
+      ROSALIND_DB_CONTROL_API_AUDIENCE: ${ROSALIND_DB_CONTROL_API_AUDIENCE:-rosalind-control-api}
+      ROSALIND_DB_CONTROL_API_SCOPE: ${ROSALIND_DB_CONTROL_API_SCOPE:-rosalind-control-audience}
+      ROSALIND_DB_PORTAL_KEYCLOAK_URL: ${ROSALIND_DB_PORTAL_KEYCLOAK_URL:-https://auth.rosalind.test}
+      ROSALIND_DB_PORTAL_KEYCLOAK_REALM: ${ROSALIND_DB_PORTAL_KEYCLOAK_REALM:-rosalind}
+      ROSALIND_DB_PORTAL_CLIENT_ID: ${ROSALIND_DB_PORTAL_CLIENT_ID:-rosalind-web}
+      ROSALIND_DB_PORTAL_BULWARK_URL: ${ROSALIND_DB_PORTAL_BULWARK_URL:-https://mail.rosalind.test}
+      SSL_CERT_FILE: /certs/rootCA.pem
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./infra/caddy/certs:/certs:ro
+    depends_on:
+      control-plane-migrate:
+        condition: service_completed_successfully
+      temporal:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/health')\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  jmap-gateway:
+    build:
+      context: .
+      dockerfile: jmap-gateway/Dockerfile
+    container_name: rosalind-jmap-gateway
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+      - "auth.rosalind.test:host-gateway"
+    environment:
+      ROSALIND_JMAP_ISSUER: ${ROSALIND_JMAP_ISSUER:-https://auth.rosalind.test/realms/rosalind}
+      ROSALIND_JMAP_AUDIENCE: ${ROSALIND_JMAP_AUDIENCE:-stalwart-mail}
+      ROSALIND_JMAP_CONTROL_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/rosalind_control
+      ROSALIND_JMAP_PUBLIC_URL: ${ROSALIND_JMAP_PUBLIC_URL:-https://jmap.rosalind.test}
+      ROSALIND_JMAP_ALLOWED_ORIGINS: ${ROSALIND_JMAP_ALLOWED_ORIGINS:-https://mail.rosalind.test}
+      ROSALIND_JMAP_HOST: 0.0.0.0
+      ROSALIND_JMAP_PORT: "8088"
+      ROSALIND_JMAP_LOG_LEVEL: ${ROSALIND_JMAP_LOG_LEVEL:-INFO}
+      SSL_CERT_FILE: /certs/rootCA.pem
+    ports:
+      - "127.0.0.1:${ROSALIND_JMAP_PORT:-8088}:8088"
+    volumes:
+      - ./infra/caddy/certs:/certs:ro
+    depends_on:
+      control-plane-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      caddy:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/healthz')\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  bulwark:
+    image: ghcr.io/bulwarkmail/webmail:1.22.2
+    container_name: bulwark
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+      - "auth.rosalind.test:host-gateway"
+      - "jmap.rosalind.test:host-gateway"
+    ports:
+      - "127.0.0.1:${BULWARK_PORT:-8081}:3000"
+    env_file:
+      - path: ./bulwark/.env
+        required: false
+    environment:
+      APP_NAME: Rosalind Mail
+      # One shared gateway resolves the caller's Stalwart environment from the
+      # validated token. Bulwark never holds a per-user server list.
+      JMAP_SERVER_URL: https://jmap.rosalind.test
+      JMAP_SERVERS: >-
+        [{"id":"rosalind","label":"Rosalind Mail","url":"https://jmap.rosalind.test","internalUrl":"https://jmap.rosalind.test","domains":["rosalind.test"],"oauth":{"issuerUrl":"https://auth.rosalind.test/realms/rosalind"}}]
+      JMAP_SERVER_AUTO_PICK_BY_DOMAIN: "false"
+      OAUTH_ENABLED: "true"
+      # Keycloak is the only login method: hide Bulwark's password form and
+      # start the OAuth flow automatically on the login page.
+      OAUTH_ONLY: "true"
+      AUTO_SSO_ENABLED: "true"
+      OAUTH_CLIENT_ID: bulwark-webmail
+      OAUTH_ISSUER_URL: https://auth.rosalind.test/realms/rosalind
+      OAUTH_AUTHORIZE_URL: https://auth.rosalind.test/realms/rosalind/protocol/openid-connect/auth
+      # The IdP logout URL may not be host-resolvable; local sign-out only
+      # revokes Bulwark's own tokens.
+      OAUTH_END_SESSION: "false"
+      OAUTH_SCOPES: openid email profile
+      COOKIE_SECURE: "true"
+      NODE_EXTRA_CA_CERTS: /certs/rootCA.pem
+      BULWARK_TELEMETRY: "off"
+      NO_THIRD_PARTY_TRAFFIC: "true"
+    volumes:
+      - bulwark_data:/app/data
+      - ./infra/caddy/certs:/certs:ro
+    depends_on:
+      jmap-gateway:
+        condition: service_healthy
+      caddy:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "--no-verbose",
+          "--tries=1",
+          "--spider",
+          "http://127.0.0.1:3000/api/health",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # Local developer edge. All browser-facing origins live under rosalind.test so
+  # Keycloak SSO, redirect URIs, CORS and cookies share one site. This is a
+  # dev-only reverse proxy; production uses the real ingress.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${CADDY_HTTP_PORT:-80}:80"
+      - "127.0.0.1:${CADDY_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./infra/caddy/certs:/certs:ro
+      - ./rosalind-web:/srv/rosalind-web:ro
+      - ./rosalind-app:/srv/rosalind-app:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      keycloak:
+        condition: service_healthy
+      control-plane-api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O /dev/null http://127.0.0.1/healthz",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
 volumes:
   postgres_data:
   seaweedfs_data:
   keycloak_db_data:
+  mail_postgres_data:
+  mail_seaweedfs_data:
+  temporal_postgres_data:
+  bulwark_data:
+  caddy_data:
+  caddy_config:

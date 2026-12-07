@@ -64,6 +64,8 @@ The environment registry stores lifecycle state (for example `provisioning`, `re
 
 Use a durable orchestration workflow (Temporal is the current candidate) to provision and reconcile environments. The control plane initiates the workflow; orchestration is not embedded in the request-serving gateway.
 
+Ready environments are route-reconciled as well: the worker reasserts the shared gateway's attachment to every ready environment network on startup and on the reconcile interval. If an upstream environment is temporarily unreachable, the gateway returns a retryable `503` with CORS/`Retry-After` rather than an opaque 500.
+
 A provisioning workflow should:
 
 1. Create or reserve the Rosalind account/environment record idempotently.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Seed local beta users and the Bulwark OAuth/session secrets.
+# Configure Keycloak clients and write the Bulwark OAuth/session secrets.
 #
 # Requires the root docker-compose Keycloak service to be running. Secrets are
 # written to bulwark/.env (mode 600) and are never printed or committed.
@@ -23,39 +23,74 @@ fi
 
 : "${KEYCLOAK_ADMIN_USER:=admin}"
 : "${KEYCLOAK_ADMIN_PASSWORD:=admin}"
-: "${KEYCLOAK_HOSTNAME:=http://host.docker.internal:8080}"
-: "${ALICE_KEYCLOAK_PASSWORD:=alice-keycloak-password}"
-: "${BOB_KEYCLOAK_PASSWORD:=bob-keycloak-password}"
+: "${KEYCLOAK_KCADM_SERVER:=http://localhost:8080}"
 
 kcadm() {
 	docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@"
 }
 
+# Rosalind provisions the mailbox address, so it is verified by construction.
+# The stock email scope maps the (false) user property; this claim mapper makes
+# the token reflect the owned address without inventing a second verification
+# flow in Keycloak's registration UI.
+ensure_email_verified_mapper() {
+	local client_id="$1"
+	local config='{"claim.name":"email_verified","claim.value":"true","jsonType.label":"boolean","access.token.claim":"true","id.token.claim":"true","userinfo.token.claim":"true"}'
+	local existing mapper_id
+	existing=$(kcadm get "clients/$client_id/protocol-mappers/models" -r rosalind \
+		--fields id,name 2>/dev/null || true)
+	mapper_id=""
+	if [[ -n "$existing" ]]; then
+		mapper_id=$(printf '%s' "$existing" | python3 -c '
+import json, sys
+try:
+    items = json.load(sys.stdin)
+except Exception:
+    items = []
+for item in items:
+    if item.get("name") == "email-verified":
+        print(item.get("id", ""))
+        break
+' 2>/dev/null || true)
+	fi
+	if [[ -n "$mapper_id" ]]; then
+		kcadm update "clients/$client_id/protocol-mappers/models/$mapper_id" -r rosalind \
+			-s name=email-verified \
+			-s protocol=openid-connect \
+			-s protocolMapper=oidc-hardcoded-claim-mapper \
+			-s "config=$config" >/dev/null
+	else
+		kcadm create "clients/$client_id/protocol-mappers/models" -r rosalind \
+			-s name=email-verified \
+			-s protocol=openid-connect \
+			-s protocolMapper=oidc-hardcoded-claim-mapper \
+			-s "config=$config" >/dev/null
+	fi
+}
+
 kcadm config credentials \
-	--server "$KEYCLOAK_HOSTNAME" \
+	--server "$KEYCLOAK_KCADM_SERVER" \
 	--realm master \
 	--user "$KEYCLOAK_ADMIN_USER" \
 	--password "$KEYCLOAK_ADMIN_PASSWORD" >/dev/null
 
-seed_user() {
-	local username="$1" email="$2" first="$3" last="$4" password="$5"
-	local existing
-	existing=$(kcadm get users -r rosalind -q "username=$username" --fields id 2>/dev/null || true)
-	if [[ "$existing" != *'"id"'* ]]; then
-		kcadm create users -r rosalind \
-			-s "username=$username" \
-			-s "email=$email" \
-			-s emailVerified=true \
-			-s enabled=true \
-			-s "firstName=$first" \
-			-s "lastName=$last" >/dev/null
-	fi
-	kcadm set-password -r rosalind --username "$username" --new-password "$password" >/dev/null
-	echo "seeded $username"
-}
-
-seed_user "alice@alice.rosalind.test" "alice@alice.rosalind.test" "Alice" "Rosalind" "$ALICE_KEYCLOAK_PASSWORD"
-seed_user "bob@bob.rosalind.test" "bob@bob.rosalind.test" "Bob" "Rosalind" "$BOB_KEYCLOAK_PASSWORD"
+# Apply the local-part signup user profile and the custom login theme.
+keycloak_http="${KEYCLOAK_KCADM_SERVER}"
+admin_token=$(curl -fsS -X POST "$keycloak_http/realms/master/protocol/openid-connect/token" \
+	-d client_id=admin-cli \
+	-d username="$KEYCLOAK_ADMIN_USER" \
+	-d password="$KEYCLOAK_ADMIN_PASSWORD" \
+	-d grant_type=password |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+curl -fsS -o /dev/null -X PUT \
+	-H "Authorization: Bearer $admin_token" \
+	-H "Content-Type: application/json" \
+	--data @keycloak/user-profile.json \
+	"$keycloak_http/admin/realms/rosalind/users/profile"
+kcadm update realms/rosalind -s loginTheme=rosalind >/dev/null
+kcadm update realms/rosalind -s sslRequired=none >/dev/null
+kcadm update events/config -r rosalind -s eventsEnabled=true >/dev/null
+echo "Keycloak user profile, login theme, dev SSL and event logging applied"
 
 secret="${BULWARK_OAUTH_CLIENT_SECRET:-}"
 if [[ -z "$secret" ]]; then
@@ -73,8 +108,8 @@ if [[ "$client_json" != *'"id"'* ]]; then
 		-s directAccessGrantsEnabled=false \
 		-s serviceAccountsEnabled=false \
 		-s 'attributes={"pkce.code.challenge.method":"S256"}' \
-		-s 'redirectUris=["http://localhost:8081/*","http://127.0.0.1:8081/*"]' \
-		-s 'webOrigins=["http://localhost:8081","http://127.0.0.1:8081"]' \
+		-s 'redirectUris=["http://localhost:8081/*","http://127.0.0.1:8081/*","http://mail.rosalind.test/*","https://mail.rosalind.test/*"]' \
+		-s 'webOrigins=["http://localhost:8081","http://127.0.0.1:8081","http://mail.rosalind.test","https://mail.rosalind.test"]' \
 		-s 'defaultClientScopes=["basic","web-origins","acr","profile","email","stalwart-mail-audience","urn:ietf:params:oauth:scope:mail","mail:read","mail:send"]' >/dev/null
 	client_json=$(kcadm get clients -r rosalind -q clientId=bulwark-webmail --fields id)
 fi
@@ -87,9 +122,40 @@ kcadm update "clients/$client_id" -r rosalind \
 	-s directAccessGrantsEnabled=false \
 	-s serviceAccountsEnabled=false \
 	-s 'attributes={"pkce.code.challenge.method":"S256"}' \
-	-s 'redirectUris=["http://localhost:8081/*","http://127.0.0.1:8081/*"]' \
-	-s 'webOrigins=["http://localhost:8081","http://127.0.0.1:8081"]' \
+	-s 'redirectUris=["http://localhost:8081/*","http://127.0.0.1:8081/*","http://mail.rosalind.test/*","https://mail.rosalind.test/*"]' \
+	-s 'webOrigins=["http://localhost:8081","http://127.0.0.1:8081","http://mail.rosalind.test","https://mail.rosalind.test"]' \
 	-s 'defaultClientScopes=["basic","web-origins","acr","profile","email","stalwart-mail-audience","urn:ietf:params:oauth:scope:mail","mail:read","mail:send"]' >/dev/null
+ensure_email_verified_mapper "$client_id"
+
+web_json=$(kcadm get clients -r rosalind -q clientId=rosalind-web --fields id 2>/dev/null || true)
+if [[ "$web_json" == *'"id"'* ]]; then
+	web_id=$(printf '%s' "$web_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+	kcadm update "clients/$web_id" -r rosalind \
+		-s publicClient=true \
+		-s standardFlowEnabled=true \
+		-s directAccessGrantsEnabled=false \
+		-s serviceAccountsEnabled=false \
+		-s 'attributes={"pkce.code.challenge.method":"S256","post.logout.redirect.uris":"https://app.rosalind.test/*"}' \
+		-s 'redirectUris=["http://localhost:3000/*","http://127.0.0.1:3000/*","http://app.rosalind.test/*","https://app.rosalind.test/*"]' \
+		-s 'webOrigins=["http://localhost:3000","http://127.0.0.1:3000","http://app.rosalind.test","https://app.rosalind.test"]' \
+		-s 'defaultClientScopes=["basic","web-origins","acr","profile","roles","email","rosalind-audience","rosalind-control-audience"]' \
+		-s 'optionalClientScopes=["rag:query","retrieval:search"]' >/dev/null
+	ensure_email_verified_mapper "$web_id"
+	control_scope_id=$(kcadm get client-scopes -r rosalind \
+		--fields id,name 2>/dev/null |
+		python3 -c 'import json,sys
+try:
+    items = json.load(sys.stdin)
+except Exception:
+    items = []
+print(next((item["id"] for item in items if item.get("name") == "rosalind-control-audience"), ""))
+' 2>/dev/null || true)
+	if [[ -n "$control_scope_id" ]]; then
+		curl -fsS -o /dev/null -X PUT \
+			-H "Authorization: Bearer $admin_token" \
+			"${keycloak_http}/admin/realms/rosalind/clients/${web_id}/default-client-scopes/${control_scope_id}"
+	fi
+fi
 
 mail_test_json=$(kcadm get clients -r rosalind -q clientId=rosalind-mail-test --fields id 2>/dev/null || true)
 if [[ "$mail_test_json" == *'"id"'* ]]; then
@@ -128,9 +194,9 @@ from pathlib import Path
 
 path = Path(sys.argv[1])
 updates = {
-    "BULWARK_OAUTH_CLIENT_SECRET": sys.argv[2],
-    "BULWARK_SESSION_SECRET": sys.argv[3],
-    "BULWARK_ADMIN_PASSWORD": sys.argv[4],
+    "OAUTH_CLIENT_SECRET": sys.argv[2],
+    "SESSION_SECRET": sys.argv[3],
+    "ADMIN_PASSWORD": sys.argv[4],
 }
 lines = path.read_text().splitlines()
 seen: set[str] = set()

@@ -13,6 +13,8 @@ __all__ = [
     "EnvironmentNotOwnedError",
     "InactiveAccountError",
     "InvalidTokenError",
+    "MailEnvironmentNotFoundError",
+    "MailEnvironmentNotReadyError",
     "MissingScopeError",
 ]
 
@@ -43,3 +45,11 @@ class EnvironmentNotOwnedError(PermissionError):
 
 class EnvironmentNotActiveError(RuntimeError):
     """The environment exists but is not accepting work."""
+
+
+class MailEnvironmentNotFoundError(LookupError):
+    """No mail environment is registered for the account."""
+
+
+class MailEnvironmentNotReadyError(RuntimeError):
+    """The mail environment exists but is not routable (not ``ready``)."""

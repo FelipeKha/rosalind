@@ -21,12 +21,14 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_format: str = "console"
 
-    # Stalwart JMAP connection. ``jmap_username``/``jmap_password`` should be a
-    # dedicated, read-only integration credential in non-development
-    # deployments.
-    jmap_base_url: str = "http://127.0.0.1:8180"
-    jmap_username: str = "alice@alice.rosalind.test"
-    jmap_password: str = "alice-dev-password"
+    # Stalwart JMAP connection. Required when the JMAP connector is used.
+    # Point this at a provisioned mail environment (or a dev fixture); there is
+    # no default local stack after the static email-server retirement.
+    # ``jmap_username``/``jmap_password`` should be a dedicated, read-only
+    # integration credential.
+    jmap_base_url: str = ""
+    jmap_username: str = ""
+    jmap_password: str = ""
     jmap_verify_tls: bool = True
     jmap_timeout_seconds: float = 30.0
     jmap_query_page_size: int = 100

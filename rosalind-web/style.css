@@ -38,6 +38,22 @@ h1 {
   letter-spacing: 0.12em;
 }
 
+.cta {
+  margin-top: 0.5rem;
+  padding: 0.65rem 1.1rem;
+  border-radius: 999px;
+  background: #e5e5e5;
+  color: #111111;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: opacity 0.2s ease;
+}
+
+.cta:hover {
+  opacity: 0.8;
+}
+
 .github-link {
   display: inline-flex;
   color: #e5e5e5;

@@ -95,10 +95,16 @@ class OIDCJWKSVerifier:
             return None
 
         client_id = claims.get("azp") or claims.get("client_id")
+        preferred_username = claims.get("preferred_username")
+        email = claims.get("email")
         return VerifiedToken(
             issuer=str(claims["iss"]),
             subject=subject,
             client_id=client_id if isinstance(client_id, str) else None,
             scopes=_as_scopes(claims.get("scope")),
             audiences=_as_audiences(claims.get("aud")),
+            preferred_username=(
+                preferred_username if isinstance(preferred_username, str) else None
+            ),
+            email=email if isinstance(email, str) else None,
         )
