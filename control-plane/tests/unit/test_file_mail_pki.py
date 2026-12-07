@@ -44,6 +44,18 @@ def test_ca_and_certificates_are_issued_and_reused(tmp_path: Path) -> None:
     ).value
     assert ExtendedKeyUsageOID.SERVER_AUTH in server_eku
 
+    ca_certificate = x509.load_pem_x509_certificate(ca_path.read_bytes())
+    ca_ski = ca_certificate.extensions.get_extension_for_class(
+        x509.SubjectKeyIdentifier
+    ).value
+    server_aki = server_certificate.extensions.get_extension_for_class(
+        x509.AuthorityKeyIdentifier
+    ).value
+    assert server_aki.key_identifier == ca_ski.digest
+    assert server_certificate.extensions.get_extension_for_class(
+        x509.SubjectKeyIdentifier
+    )
+
     client_certificate = x509.load_pem_x509_certificate(
         Path(client.certificate_path).read_bytes()
     )

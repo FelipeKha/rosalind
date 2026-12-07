@@ -67,11 +67,13 @@ class FileMailCertificateAuthority:
             raise ValueError(f"invalid certificate common name {common_name!r}")
         certificate_path = directory / f"{common_name}.pem"
         key_path = directory / f"{common_name}-key.pem"
-        if self._is_current(certificate_path):
+
+        ca_path, ca_key = self._ensure_ca()
+        ca_certificate = self._load_certificate(ca_path)
+        ca_key_id = self._key_identifier(ca_certificate)
+        if self._is_current(certificate_path, ca_key_id):
             return IssuedCertificate(str(certificate_path), str(key_path))
 
-        _, ca_key = self._ensure_ca()
-        ca_certificate = self._load_certificate(self._root / "ca.pem")
         key = rsa.generate_private_key(public_exponent=65537, key_size=self._key_size)
         subject = x509.Name(
             [
@@ -119,6 +121,14 @@ class FileMailCertificateAuthority:
                 ),
                 critical=False,
             )
+            .add_extension(
+                x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+                critical=False,
+            )
+            .add_extension(
+                x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()),
+                critical=False,
+            )
         )
         certificate = builder.sign(ca_key, hashes.SHA256())
         self._write_key(key_path, key)
@@ -133,7 +143,12 @@ class FileMailCertificateAuthority:
         certificate_path = self._root / "ca.pem"
         key_path = self._root / "ca-key.pem"
         if certificate_path.exists() and key_path.exists():
-            return certificate_path, self._load_key(key_path)
+            try:
+                existing = self._load_certificate(certificate_path)
+                existing.extensions.get_extension_for_class(x509.SubjectKeyIdentifier)
+                return certificate_path, self._load_key(key_path)
+            except ValueError, x509.ExtensionNotFound:
+                pass
 
         key = rsa.generate_private_key(public_exponent=65537, key_size=4096)
         subject = x509.Name(
@@ -166,6 +181,10 @@ class FileMailCertificateAuthority:
                 ),
                 critical=True,
             )
+            .add_extension(
+                x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+                critical=False,
+            )
             .sign(key, hashes.SHA256())
         )
         self._write_key(key_path, key)
@@ -174,14 +193,26 @@ class FileMailCertificateAuthority:
         )
         return certificate_path, key
 
-    def _is_current(self, certificate_path: Path) -> bool:
+    def _is_current(self, certificate_path: Path, ca_key_id: bytes) -> bool:
         if not certificate_path.exists():
             return False
         try:
             certificate = self._load_certificate(certificate_path)
-        except ValueError:
+            certificate.extensions.get_extension_for_class(x509.SubjectKeyIdentifier)
+            authority = certificate.extensions.get_extension_for_class(
+                x509.AuthorityKeyIdentifier
+            ).value
+        except ValueError, x509.ExtensionNotFound:
+            return False
+        if authority.key_identifier != ca_key_id:
             return False
         return certificate.not_valid_after_utc - self._renew_before > datetime.now(UTC)
+
+    @staticmethod
+    def _key_identifier(certificate: x509.Certificate) -> bytes:
+        return certificate.extensions.get_extension_for_class(
+            x509.SubjectKeyIdentifier
+        ).value.digest
 
     @staticmethod
     def _load_certificate(path: Path) -> x509.Certificate:

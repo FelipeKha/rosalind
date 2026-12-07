@@ -175,140 +175,195 @@ class MailProvisioningService:
                 environment.environment_id, MailEnvironmentStatus.PROVISIONING
             )
 
-        labels = {
-            "rosalind.environment": str(environment.environment_id),
-            "rosalind.account": str(environment.account_id),
-        }
+        labels = self._labels(environment)
+        self._remove_containers(names)
         try:
-            self._runtime.ensure_network(names.network)
-            self._runtime.ensure_network(self._edge_network)
-            self._runtime.connect_network(self._gateway_container, names.network)
-            self._runtime.ensure_volume(names.volume)
-            persistence = self._persistence.provision(
-                environment_id=environment.environment_id
-            )
-            certificate = self._pki.ensure_server_certificate(
-                environment_id=environment.environment_id,
-                common_name=names.container,
-            )
-            relay = self._relay_credentials.ensure(
-                environment_id=environment.environment_id
-            )
-            plan = self._configurator.render(
-                environment_id=environment.environment_id,
-                persistence=persistence,
-                identity=request.identity,
-                recovery_endpoint=f"http://{names.recovery}:8080",
-                tls=StalwartTlsMaterial(
-                    certificate_path=certificate.certificate_path,
-                    private_key_path=certificate.private_key_path,
-                    client_ca_path=self._pki.ca_certificate_path(),
-                ),
-                relay=StalwartRelay(
-                    host=self._egress_host,
-                    port=self._egress_port,
-                    username=relay.username,
-                    password=relay.password,
-                ),
-            )
-            recovery = self._runtime.ensure_container(
-                self._spec(
-                    environment,
-                    names,
-                    plan.config_path,
-                    plan.recovery_environment,
-                    labels,
-                    container_name=names.recovery,
-                    extra_mounts=plan.mounts,
-                )
-            )
-            self._runtime.start(recovery.runtime_ref)
-            self._wait_ready(recovery.runtime_ref)
-
-            exit_code = self._runtime.run_oneshot(
-                OneShotSpec(
-                    image=self._cli_image,
-                    command=(
-                        "apply",
-                        "--file",
-                        "/plans/plan.ndjson",
-                        "--json",
-                        "--quiet",
-                    ),
-                    environment=plan.cli_environment,
-                    network_name=names.network,
-                    mounts={
-                        plan.plan_path: {
-                            "bind": "/plans/plan.ndjson",
-                            "mode": "ro",
-                        }
-                    },
-                    name=names.cli,
-                    labels=labels,
-                    timeout_seconds=self._oneshot_timeout,
-                )
-            )
-            if exit_code != 0:
-                raise MailProvisioningError(
-                    f"Stalwart provisioning plan exited with {exit_code}"
-                )
-
-            self._runtime.stop(recovery.runtime_ref)
-            self._runtime.remove(recovery.runtime_ref)
-            handle = self._runtime.ensure_container(
-                self._spec(
-                    environment,
-                    names,
-                    plan.config_path,
-                    plan.container_environment,
-                    labels,
-                    container_name=names.container,
-                    extra_mounts=plan.mounts,
-                )
-            )
-            self._runtime.start(handle.runtime_ref)
-            self._runtime.connect_network(handle.runtime_ref, self._edge_network)
-            self._wait_ready(handle.runtime_ref)
-            self._probe_lmtp(names, labels)
-
-            self._registry.update_details(
-                environment.environment_id,
-                ProvisioningDetails(
-                    runtime_ref=handle.runtime_ref,
-                    private_endpoint=handle.private_endpoint,
-                    lmtp_host=names.container,
-                    lmtp_port=self._lmtp_port,
-                    volume_ref=names.volume,
-                    postgres_cluster_id=persistence.postgres_cluster_id,
-                    database_name=persistence.database_name,
-                    database_secret_ref=persistence.database_secret_ref,
-                    s3_bucket=persistence.s3_bucket,
-                    s3_secret_ref=persistence.s3_secret_ref,
-                    object_prefix=persistence.object_prefix,
-                    config_ref=plan.config_ref,
-                ),
-            )
-            self._registry.record_readiness(
-                environment.environment_id, ok=True, at=datetime.now(UTC)
-            )
-            self._registry.update_status(
-                environment.environment_id, MailEnvironmentStatus.READY
-            )
+            self._apply(environment, request.identity, names, labels)
         except Exception as exc:
-            self._registry.record_readiness(
-                environment.environment_id, ok=False, at=datetime.now(UTC)
-            )
-            self._registry.update_status(
-                environment.environment_id,
-                MailEnvironmentStatus.FAILED,
-                failure_code=type(exc).__name__,
-                failure_message=str(exc)[:500],
-            )
+            self._mark_failed(environment, exc)
             raise MailProvisioningError(
                 f"mail environment {environment.environment_id} failed: {exc}"
             ) from exc
 
         return self._registry.get(environment.environment_id)
+
+    def upgrade(
+        self, environment_id: uuid.UUID, identity: StalwartIdentity
+    ) -> MailEnvironment:
+        """Re-provision a ready environment whose config predates the SMTP edge.
+
+        The data volume and persistence are preserved; only the container is
+        recreated so the new LMTP listener and smarthost route take effect.
+        Mail queues at ingress while the instance is briefly unavailable.
+        """
+        environment = self._registry.get(environment_id)
+        if environment.status is not MailEnvironmentStatus.READY:
+            raise MailProvisioningError(
+                f"environment {environment_id} is not ready to upgrade"
+            )
+        if environment.lmtp_host is not None:
+            return environment
+        names = _Names(self._prefix, environment.environment_id)
+        labels = self._labels(environment)
+        try:
+            self._remove_containers(names)
+            self._apply(environment, identity, names, labels)
+        except Exception as exc:
+            self._mark_failed(environment, exc)
+            raise MailProvisioningError(
+                f"mail environment {environment_id} upgrade failed: {exc}"
+            ) from exc
+        return self._registry.get(environment.environment_id)
+
+    def _remove_containers(self, names: _Names) -> None:
+        """Remove deterministic containers so a retry/upgrade starts clean."""
+        for reference in (
+            names.container,
+            names.recovery,
+            names.cli,
+            names.lmtp_probe,
+        ):
+            self._runtime.remove(reference)
+
+    @staticmethod
+    def _labels(environment: MailEnvironment) -> dict[str, str]:
+        return {
+            "rosalind.environment": str(environment.environment_id),
+            "rosalind.account": str(environment.account_id),
+        }
+
+    def _apply(
+        self,
+        environment: MailEnvironment,
+        identity: StalwartIdentity,
+        names: _Names,
+        labels: dict[str, str],
+    ) -> None:
+        self._runtime.ensure_network(names.network)
+        self._runtime.ensure_network(self._edge_network)
+        self._runtime.connect_network(self._gateway_container, names.network)
+        self._runtime.ensure_volume(names.volume)
+        persistence = self._persistence.provision(
+            environment_id=environment.environment_id
+        )
+        certificate = self._pki.ensure_server_certificate(
+            environment_id=environment.environment_id,
+            common_name=names.container,
+        )
+        relay = self._relay_credentials.ensure(
+            environment_id=environment.environment_id
+        )
+        plan = self._configurator.render(
+            environment_id=environment.environment_id,
+            persistence=persistence,
+            identity=identity,
+            recovery_endpoint=f"http://{names.recovery}:8080",
+            tls=StalwartTlsMaterial(
+                certificate_path=certificate.certificate_path,
+                private_key_path=certificate.private_key_path,
+                client_ca_path=self._pki.ca_certificate_path(),
+            ),
+            relay=StalwartRelay(
+                host=self._egress_host,
+                port=self._egress_port,
+                username=relay.username,
+                password=relay.password,
+            ),
+        )
+        recovery = self._runtime.ensure_container(
+            self._spec(
+                environment,
+                names,
+                plan.config_path,
+                plan.recovery_environment,
+                labels,
+                container_name=names.recovery,
+                extra_mounts=plan.mounts,
+            )
+        )
+        self._runtime.start(recovery.runtime_ref)
+        self._wait_ready(recovery.runtime_ref)
+
+        exit_code = self._runtime.run_oneshot(
+            OneShotSpec(
+                image=self._cli_image,
+                command=(
+                    "apply",
+                    "--file",
+                    "/plans/plan.ndjson",
+                    "--json",
+                    "--quiet",
+                ),
+                environment=plan.cli_environment,
+                network_name=names.network,
+                mounts={
+                    plan.plan_path: {
+                        "bind": "/plans/plan.ndjson",
+                        "mode": "ro",
+                    }
+                },
+                name=names.cli,
+                labels=labels,
+                timeout_seconds=self._oneshot_timeout,
+            )
+        )
+        if exit_code != 0:
+            raise MailProvisioningError(
+                f"Stalwart provisioning plan exited with {exit_code}"
+            )
+
+        self._runtime.stop(recovery.runtime_ref)
+        self._runtime.remove(recovery.runtime_ref)
+        handle = self._runtime.ensure_container(
+            self._spec(
+                environment,
+                names,
+                plan.config_path,
+                plan.container_environment,
+                labels,
+                container_name=names.container,
+                extra_mounts=plan.mounts,
+            )
+        )
+        self._runtime.start(handle.runtime_ref)
+        self._runtime.connect_network(handle.runtime_ref, self._edge_network)
+        self._wait_ready(handle.runtime_ref)
+        self._probe_lmtp(names, labels)
+
+        self._registry.update_details(
+            environment.environment_id,
+            ProvisioningDetails(
+                runtime_ref=handle.runtime_ref,
+                private_endpoint=handle.private_endpoint,
+                lmtp_host=names.container,
+                lmtp_port=self._lmtp_port,
+                volume_ref=names.volume,
+                postgres_cluster_id=persistence.postgres_cluster_id,
+                database_name=persistence.database_name,
+                database_secret_ref=persistence.database_secret_ref,
+                s3_bucket=persistence.s3_bucket,
+                s3_secret_ref=persistence.s3_secret_ref,
+                object_prefix=persistence.object_prefix,
+                config_ref=plan.config_ref,
+            ),
+        )
+        self._registry.record_readiness(
+            environment.environment_id, ok=True, at=datetime.now(UTC)
+        )
+        self._registry.update_status(
+            environment.environment_id, MailEnvironmentStatus.READY
+        )
+
+    def _mark_failed(self, environment: MailEnvironment, exc: Exception) -> None:
+        self._registry.record_readiness(
+            environment.environment_id, ok=False, at=datetime.now(UTC)
+        )
+        self._registry.update_status(
+            environment.environment_id,
+            MailEnvironmentStatus.FAILED,
+            failure_code=type(exc).__name__,
+            failure_message=str(exc)[:500],
+        )
 
     def suspend(self, environment_id: uuid.UUID) -> MailEnvironment:
         environment = self._registry.get(environment_id)

@@ -13,6 +13,7 @@ from rosalind_control_plane.orchestration.contracts import MailProvisionInput
 with workflow.unsafe.imports_passed_through():
     from rosalind_control_plane.orchestration.activities.mail import (
         reconnect_ready_mail_routes,
+        upgrade_mail_environments,
     )
     from rosalind_control_plane.orchestration.activities.signups import (
         list_mail_signups,
@@ -22,6 +23,7 @@ with workflow.unsafe.imports_passed_through():
     )
 
 _ACTIVITY_TIMEOUT = timedelta(minutes=5)
+_UPGRADE_TIMEOUT = timedelta(minutes=30)
 _RETRY = RetryPolicy(
     maximum_attempts=3,
     initial_interval=timedelta(seconds=2),
@@ -39,6 +41,13 @@ class ReconcileMailEnvironmentsWorkflow:
             retry_policy=_RETRY,
         )
         workflow.logger.info("mail_routes_reconciled count=%d", reconnected)
+
+        upgraded = await workflow.execute_activity(
+            upgrade_mail_environments,
+            start_to_close_timeout=_UPGRADE_TIMEOUT,
+            retry_policy=_RETRY,
+        )
+        workflow.logger.info("mail_environments_upgraded count=%d", upgraded)
 
         requests = await workflow.execute_activity(
             list_mail_signups,

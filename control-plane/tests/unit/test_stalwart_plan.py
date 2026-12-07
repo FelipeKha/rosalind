@@ -96,7 +96,7 @@ def test_render_writes_config_and_plan(tmp_path: Path) -> None:
         if line
     ]
     certificate = next(line for line in lines if line.get("object") == "Certificate")
-    assert certificate["matchOn"] == "*"
+    assert certificate["matchOn"] == ["certificate"]
     assert certificate["value"]["lmtp"]["certificate"]["@type"] == "File"
 
     domain = next(line for line in lines if line.get("object") == "Domain")
@@ -136,7 +136,11 @@ def test_render_writes_config_and_plan(tmp_path: Path) -> None:
     strategy = next(
         line for line in lines if line.get("object") == "MtaOutboundStrategy"
     )
-    assert strategy["value"]["route"] == "'smarthost'"
+    assert strategy["value"]["route"] == {"else": "'smarthost'"}
+    auth = next(line for line in lines if line.get("object") == "MtaStageAuth")
+    assert auth["value"]["require"] == {
+        "else": "local_port != 25 && protocol != 'lmtp'"
+    }
 
     assert plan.container_environment["STALWART_RELAY_USERNAME"] == "relay-abc"
     assert plan.container_environment["STALWART_RELAY_PASSWORD"] == "secret"

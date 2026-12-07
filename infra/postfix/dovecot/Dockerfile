@@ -18,6 +18,5 @@ COPY dovecot-sql.conf.ext.tmpl /etc/dovecot/dovecot-sql.conf.ext.tmpl
 COPY entrypoint.sh /usr/local/bin/dovecot-entrypoint
 RUN chmod 0755 /usr/local/bin/dovecot-entrypoint
 
-EXPOSE 12345
 
 ENTRYPOINT ["/usr/local/bin/dovecot-entrypoint"]

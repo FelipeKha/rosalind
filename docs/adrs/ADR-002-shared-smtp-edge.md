@@ -42,6 +42,19 @@ outbound delivery.
 
 - Stalwart's default `local` outbound route must be overridden by a `smarthost`
   route expression; otherwise cross-user delivery regresses to `550`.
+- LMTP must be exempted from the SMTP AUTH requirement with
+  `MtaStageAuth.require = local_port != 25 && protocol != 'lmtp'`; otherwise
+  final delivery fails with `503 5.5.1 You must authenticate first`.
+- Client certificates require implicit TLS, so the LMTP listener uses
+  `implicitTls` and Postfix uses `lmtp_tls_wrappermode`.
+- The local `admin` account carries no password. Recovery access uses the
+  recovery-mode credential, and the permanent admin is managed by the OIDC
+  directory. Re-applying a password after the external directory is configured
+  is forbidden by Stalwart.
+- Postfix and Dovecot share a Unix SASL socket rather than a TCP endpoint, so
+  the chrooted/isolated smtpd never depends on Docker DNS for authentication.
+  Postfix chroot is disabled in these containers so pgsql routing lookups can
+  resolve the control database.
 - Certificates and relay credentials become part of environment provisioning and
   must be rotated deliberately. The first implementation issues one-year
   certificates; automated rotation is deferred.

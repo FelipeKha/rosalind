@@ -8,6 +8,7 @@ from rosalind_control_plane.orchestration.activities.mail import (
     reconnect_ready_mail_routes,
     resume_mail_environment,
     suspend_mail_environment,
+    upgrade_mail_environments,
 )
 from rosalind_control_plane.orchestration.activities.migrate import (
     migrate_environment,
@@ -24,4 +25,5 @@ __all__ = [
     "reconnect_ready_mail_routes",
     "resume_mail_environment",
     "suspend_mail_environment",
+    "upgrade_mail_environments",
 ]

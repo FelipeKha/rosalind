@@ -30,6 +30,7 @@ from rosalind_control_plane.orchestration.activities import (
     reconnect_ready_mail_routes,
     resume_mail_environment,
     suspend_mail_environment,
+    upgrade_mail_environments,
 )
 from rosalind_control_plane.orchestration.workflows import (
     DatabaseMigrationWorkflow,
@@ -109,6 +110,7 @@ async def run_worker() -> None:
                 delete_mail_environment,
                 list_mail_signups,
                 reconnect_ready_mail_routes,
+                upgrade_mail_environments,
             ],
             activity_executor=executor,
         )

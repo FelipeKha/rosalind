@@ -530,3 +530,32 @@ def test_delete_with_purge_removes_data() -> None:
         "rosalind-jmap-gateway",
         "rosalind-mail-" + environment.environment_id.hex + "-net",
     ) in runtime.calls
+
+
+def test_upgrade_recreates_container_and_sets_lmtp_route() -> None:
+    service, registry, _, runtime = _service()
+    environment = service.provision(_request())
+    registry.environments[environment.environment_id] = replace(
+        environment, lmtp_host=None, lmtp_port=None
+    )
+    runtime.calls.clear()
+
+    upgraded = service.upgrade(environment.environment_id, _request().identity)
+
+    name = "rosalind-mail-" + environment.environment_id.hex
+    assert upgraded.status is MailEnvironmentStatus.READY
+    assert upgraded.lmtp_host == name
+    assert upgraded.lmtp_port == 24
+    assert ("remove", name) in runtime.calls
+    assert ("container", name) in runtime.calls
+
+
+def test_upgrade_is_noop_once_lmtp_route_exists() -> None:
+    service, _, _, runtime = _service()
+    environment = service.provision(_request())
+    runtime.calls.clear()
+
+    result = service.upgrade(environment.environment_id, _request().identity)
+
+    assert result.lmtp_host is not None
+    assert runtime.calls == []

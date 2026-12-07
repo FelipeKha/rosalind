@@ -143,10 +143,9 @@ services:
       POSTFIX_DB_PASSWORD: ${ROSALIND_DB_MAIL_ROUTING_PASSWORD:-postfix_router}
       POSTFIX_INTERNAL_HOST: postfix-ingress-internal
       POSTFIX_INTERNAL_PORT: "2525"
-      POSTFIX_DOVECOT_HOST: postfix-dovecot
-      POSTFIX_DOVECOT_PORT: "12345"
     volumes:
       - postfix_egress_queue:/var/spool/postfix
+      - postfix_dovecot_auth:/var/spool/postfix/dovecot-auth
     networks:
       default:
       mail-edge:
@@ -179,6 +178,8 @@ services:
       POSTFIX_DB_NAME: rosalind_control
       POSTFIX_DB_USER: ${ROSALIND_DB_MAIL_ROUTING_USER:-postfix_router}
       POSTFIX_DB_PASSWORD: ${ROSALIND_DB_MAIL_ROUTING_PASSWORD:-postfix_router}
+    volumes:
+      - postfix_dovecot_auth:/var/spool/postfix/dovecot-auth
     networks:
       - default
       - mail-edge
@@ -540,6 +541,7 @@ volumes:
   mail_seaweedfs_data:
   postfix_ingress_queue:
   postfix_egress_queue:
+  postfix_dovecot_auth:
   temporal_postgres_data:
   bulwark_data:
   caddy_data:

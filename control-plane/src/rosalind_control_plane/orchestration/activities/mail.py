@@ -11,12 +11,16 @@ import logging
 
 from temporalio import activity
 
+from rosalind_control_plane.adapters.outbound.control_mail_upgrades import (
+    ControlMailUpgrades,
+)
 from rosalind_control_plane.application.ports.stalwart import StalwartIdentity
 from rosalind_control_plane.application.services.mail_provisioning import (
     MailProvisioningError,
     MailProvisioningRequest,
 )
 from rosalind_control_plane.composition import build_mail_provisioning_service
+from rosalind_control_plane.config import settings
 from rosalind_control_plane.orchestration.contracts import (
     MailEnvironmentOutcome,
     MailLifecycleInput,
@@ -29,9 +33,47 @@ __all__ = [
     "reconnect_ready_mail_routes",
     "resume_mail_environment",
     "suspend_mail_environment",
+    "upgrade_mail_environments",
 ]
 
 logger = logging.getLogger("rosalind.control_plane.activities.mail")
+
+
+@activity.defn
+def upgrade_mail_environments() -> int:
+    """Recreate ready environments that predate the shared SMTP edge."""
+    service = build_mail_provisioning_service()
+    upgrades = ControlMailUpgrades(settings.control_database_url)
+    upgraded = 0
+    for candidate in upgrades.list_pending():
+        local_part, _, domain = candidate.mail_address.lower().partition("@")
+        if not local_part or domain != settings.mail_domain:
+            logger.warning(
+                "mail_upgrade_skipped_address",
+                extra={"environment_id": str(candidate.environment_id)},
+            )
+            continue
+        try:
+            service.upgrade(
+                candidate.environment_id,
+                StalwartIdentity(
+                    domain=settings.mail_domain,
+                    username=local_part,
+                    issuer_url=candidate.issuer,
+                    audience=settings.mail_audience,
+                ),
+            )
+            upgraded += 1
+        except MailProvisioningError as exc:
+            logger.warning(
+                "mail_upgrade_failed",
+                extra={
+                    "environment_id": str(candidate.environment_id),
+                    "error": type(exc).__name__,
+                },
+            )
+    logger.info("mail_environments_upgraded", extra={"count": upgraded})
+    return upgraded
 
 
 @activity.defn

@@ -16,6 +16,9 @@ from rosalind_control_plane.adapters.outbound.control_mail_environments import (
 from rosalind_control_plane.adapters.outbound.control_mail_relay import (
     ControlMailRelayCredentials,
 )
+from rosalind_control_plane.adapters.outbound.control_mail_upgrades import (
+    ControlMailUpgrades,
+)
 from rosalind_control_plane.adapters.outbound.file_secrets import FileSecretStore
 from rosalind_control_plane.application.ports.mail_environments import (
     ProvisioningDetails,
@@ -181,3 +184,34 @@ def test_relay_credentials_store_verifier_and_revoke(tmp_path: Path) -> None:
             ).scalar_one()
         engine.dispose()
         assert status == "revoked"
+
+
+def test_pending_upgrades_only_include_ready_envs_without_lmtp() -> None:
+    from testcontainers.community.postgres import PostgresContainer
+
+    with PostgresContainer("postgres:16", driver="psycopg") as postgres:
+        url = postgres.get_connection_url()
+        _apply_control_migrations(url)
+        old_account = _account_with_address(url, "old@rosalind.test")
+        new_account = _account_with_address(url, "new@rosalind.test")
+        registry = ControlMailEnvironmentRegistry(url)
+
+        old = registry.create(
+            account_id=old_account, provisioning_operation_id="upgrade-old"
+        )
+        new = registry.create(
+            account_id=new_account, provisioning_operation_id="upgrade-new"
+        )
+        registry.update_details(
+            new.environment_id,
+            ProvisioningDetails(lmtp_host="rosalind-mail-new", lmtp_port=24),
+        )
+        registry.update_status(old.environment_id, MailEnvironmentStatus.READY)
+        registry.update_status(new.environment_id, MailEnvironmentStatus.READY)
+
+        pending = ControlMailUpgrades(url).list_pending()
+
+        assert [candidate.environment_id for candidate in pending] == [
+            old.environment_id
+        ]
+        assert pending[0].mail_address == "old@rosalind.test"

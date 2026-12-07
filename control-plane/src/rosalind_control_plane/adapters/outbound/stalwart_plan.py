@@ -85,9 +85,7 @@ class StalwartPlanRenderer:
             plan_path,
             "\n".join(
                 json.dumps(line, sort_keys=True)
-                for line in self._plan(
-                    persistence, identity, admin_password, relay=relay
-                )
+                for line in self._plan(persistence, identity, relay=relay)
             )
             + "\n",
             0o600,
@@ -157,7 +155,6 @@ class StalwartPlanRenderer:
         self,
         persistence: MailPersistence,
         identity: StalwartIdentity,
-        admin_password: str,
         *,
         relay: StalwartRelay,
     ) -> list[dict[str, object]]:
@@ -166,7 +163,7 @@ class StalwartPlanRenderer:
             {
                 "@type": "upsert",
                 "object": "Certificate",
-                "matchOn": "*",
+                "matchOn": ["certificate"],
                 "value": {
                     "lmtp": {
                         "certificate": {
@@ -256,7 +253,14 @@ class StalwartPlanRenderer:
             {
                 "@type": "update",
                 "object": "MtaOutboundStrategy",
-                "value": {"route": f"'{_SMARTHOST_ROUTE_NAME}'"},
+                "value": {"route": {"else": f"'{_SMARTHOST_ROUTE_NAME}'"}},
+            },
+            {
+                "@type": "update",
+                "object": "MtaStageAuth",
+                "value": {
+                    "require": {"else": "local_port != 25 && protocol != 'lmtp'"}
+                },
             },
             {
                 "@type": "upsert",
@@ -270,12 +274,6 @@ class StalwartPlanRenderer:
                         "description": "Recovery administrator",
                         "roles": {"@type": "Admin"},
                         "permissions": {"@type": "Inherit"},
-                        "credentials": {
-                            "0": {
-                                "@type": "Password",
-                                "secret": admin_password,
-                            }
-                        },
                     }
                 },
             },

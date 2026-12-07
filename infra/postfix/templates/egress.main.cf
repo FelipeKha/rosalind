@@ -16,7 +16,7 @@ transport_maps = pgsql:/etc/postfix/maps/egress_transport_maps.cf
 # allowed sender address, so one tenant cannot send as another.
 smtpd_sasl_auth_enable = yes
 smtpd_sasl_type = dovecot
-smtpd_sasl_path = inet:${POSTFIX_DOVECOT_HOST}:${POSTFIX_DOVECOT_PORT}
+smtpd_sasl_path = /var/spool/postfix/dovecot-auth/auth
 smtpd_sasl_security_options = noanonymous
 broken_sasl_auth_clients = yes
 smtpd_sender_login_maps = pgsql:/etc/postfix/maps/egress_sender_login_maps.cf
