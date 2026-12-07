@@ -255,6 +255,8 @@ class MailEnvironment(Base):
     runtime_type: Mapped[str] = mapped_column(Text, nullable=False, default="docker")
     runtime_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
     private_endpoint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lmtp_host: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lmtp_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
     volume_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
     postgres_cluster_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     database_name: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -270,6 +272,36 @@ class MailEnvironment(Base):
     last_readiness_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     failure_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     failure_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class MailRelayCredential(Base):
+    """Submission credential verifier for one mail environment.
+
+    Only a salted verifier is stored here; the plaintext password is written to
+    the secret store and handed to the environment during provisioning. The
+    egress SASL backend reads this table through a least-privilege role.
+    """
+
+    __tablename__ = "mail_relay_credentials"
+    __table_args__ = (
+        Index("ix_mail_relay_credentials_username", "username", unique=True),
+        {"schema": SCHEMA},
+    )
+
+    environment_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey(f"{SCHEMA}.mail_environments.environment_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    username: Mapped[str] = mapped_column(Text, nullable=False)
+    password_verifier: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="active")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )

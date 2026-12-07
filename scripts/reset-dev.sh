@@ -101,6 +101,11 @@ done
 echo "Applying Keycloak clients, profile, theme and dev settings..."
 ./keycloak/scripts/bootstrap-dev.sh >/dev/null
 
+echo "Draining SMTP edge queues..."
+for service in postfix-ingress postfix-egress; do
+	docker compose exec -T "$service" postsuper -d ALL >/dev/null 2>&1 || true
+done
+
 echo "Clearing local mail config/secrets..."
 docker compose exec -T control-plane-worker sh -lc '
 	if [ -n "${ROSALIND_DB_MAIL_CONFIG_ROOT:-}" ]; then

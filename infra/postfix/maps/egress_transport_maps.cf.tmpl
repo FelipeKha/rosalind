@@ -1,0 +1,5 @@
+hosts = ${POSTFIX_DB_HOST}:${POSTFIX_DB_PORT}
+user = ${POSTFIX_DB_USER}
+password = ${POSTFIX_DB_PASSWORD}
+dbname = ${POSTFIX_DB_NAME}
+query = SELECT 'smtp:[${POSTFIX_INTERNAL_HOST}]:${POSTFIX_INTERNAL_PORT}' FROM mail_routing.domains WHERE domain = lower(split_part('%s', '@', 2)) AND status = 'active'

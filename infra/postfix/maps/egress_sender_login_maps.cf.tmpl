@@ -1,0 +1,5 @@
+hosts = ${POSTFIX_DB_HOST}:${POSTFIX_DB_PORT}
+user = ${POSTFIX_DB_USER}
+password = ${POSTFIX_DB_PASSWORD}
+dbname = ${POSTFIX_DB_NAME}
+query = SELECT c.username FROM mail_routing.mailbox_routes r JOIN control.mail_relay_credentials c ON c.environment_id = r.instance_id WHERE r.address = lower('%s') AND r.status = 'active' AND c.status = 'active'

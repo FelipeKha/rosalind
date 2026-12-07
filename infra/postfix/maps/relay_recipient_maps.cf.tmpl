@@ -1,0 +1,5 @@
+hosts = ${POSTFIX_DB_HOST}:${POSTFIX_DB_PORT}
+user = ${POSTFIX_DB_USER}
+password = ${POSTFIX_DB_PASSWORD}
+dbname = ${POSTFIX_DB_NAME}
+query = SELECT address FROM mail_routing.mailbox_routes WHERE address = lower('%s') AND status IN ('active', 'suspended')

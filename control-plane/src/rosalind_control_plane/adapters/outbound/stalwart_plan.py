@@ -25,9 +25,15 @@ from rosalind_control_plane.application.ports.secrets import SecretStore
 from rosalind_control_plane.application.ports.stalwart import (
     StalwartIdentity,
     StalwartPlan,
+    StalwartRelay,
+    StalwartTlsMaterial,
 )
 
 __all__ = ["StalwartPlanRenderer"]
+
+_LMTP_LISTENER_NAME = "lmtp"
+_SMARTHOST_ROUTE_NAME = "smarthost"
+_TLS_MOUNT_DIR = "/etc/stalwart/tls"
 
 
 class StalwartPlanRenderer:
@@ -40,6 +46,7 @@ class StalwartPlanRenderer:
         postgres_port: int,
         s3_endpoint_url: str,
         s3_region: str = "us-east-1",
+        lmtp_port: int = 24,
     ) -> None:
         self._config_root = config_root
         self._secrets = secrets
@@ -47,6 +54,7 @@ class StalwartPlanRenderer:
         self._postgres_port = postgres_port
         self._s3_endpoint_url = s3_endpoint_url
         self._s3_region = s3_region
+        self._lmtp_port = lmtp_port
 
     def render(
         self,
@@ -55,6 +63,8 @@ class StalwartPlanRenderer:
         persistence: MailPersistence,
         identity: StalwartIdentity,
         recovery_endpoint: str,
+        tls: StalwartTlsMaterial,
+        relay: StalwartRelay,
     ) -> StalwartPlan:
         directory = self._config_root / environment_id.hex
         directory.mkdir(parents=True, exist_ok=True)
@@ -75,7 +85,9 @@ class StalwartPlanRenderer:
             plan_path,
             "\n".join(
                 json.dumps(line, sort_keys=True)
-                for line in self._plan(persistence, identity, admin_password)
+                for line in self._plan(
+                    persistence, identity, admin_password, relay=relay
+                )
             )
             + "\n",
             0o600,
@@ -86,6 +98,8 @@ class StalwartPlanRenderer:
             "STALWART_S3_ACCESS_KEY_ID": str(s3["access_key_id"]),
             "STALWART_S3_SECRET_KEY": str(s3["secret_access_key"]),
             "STALWART_ADMIN_PASSWORD": admin_password,
+            "STALWART_RELAY_USERNAME": relay.username,
+            relay.password_env: relay.password,
         }
         return StalwartPlan(
             config_path=str(config_path),
@@ -104,7 +118,25 @@ class StalwartPlanRenderer:
                 "STALWART_USER": "admin",
                 "STALWART_PASSWORD": admin_password,
             },
+            mounts=self._tls_mounts(tls),
         )
+
+    @staticmethod
+    def _tls_mounts(tls: StalwartTlsMaterial) -> dict[str, dict[str, str]]:
+        return {
+            tls.certificate_path: {
+                "bind": f"{_TLS_MOUNT_DIR}/lmtp.pem",
+                "mode": "ro",
+            },
+            tls.private_key_path: {
+                "bind": f"{_TLS_MOUNT_DIR}/lmtp-key.pem",
+                "mode": "ro",
+            },
+            tls.client_ca_path: {
+                "bind": f"{_TLS_MOUNT_DIR}/client-ca.pem",
+                "mode": "ro",
+            },
+        }
 
     def _config(self, persistence: MailPersistence) -> dict[str, object]:
         return {
@@ -126,9 +158,28 @@ class StalwartPlanRenderer:
         persistence: MailPersistence,
         identity: StalwartIdentity,
         admin_password: str,
+        *,
+        relay: StalwartRelay,
     ) -> list[dict[str, object]]:
         domain = identity.domain
         return [
+            {
+                "@type": "upsert",
+                "object": "Certificate",
+                "matchOn": "*",
+                "value": {
+                    "lmtp": {
+                        "certificate": {
+                            "@type": "File",
+                            "filePath": f"{_TLS_MOUNT_DIR}/lmtp.pem",
+                        },
+                        "privateKey": {
+                            "@type": "File",
+                            "filePath": f"{_TLS_MOUNT_DIR}/lmtp-key.pem",
+                        },
+                    }
+                },
+            },
             {
                 "@type": "upsert",
                 "object": "Domain",
@@ -181,6 +232,34 @@ class StalwartPlanRenderer:
             {"@type": "update", "object": "DnsResolver", "value": {"@type": "System"}},
             {
                 "@type": "upsert",
+                "object": "MtaRoute",
+                "matchOn": ["name"],
+                "value": {
+                    "smarthost": {
+                        "@type": "Relay",
+                        "name": _SMARTHOST_ROUTE_NAME,
+                        "host": relay.host,
+                        "port": relay.port,
+                        "protocol": "smtp",
+                        "implicitTls": False,
+                        "auth": {
+                            "@type": "Basic",
+                            "username": relay.username,
+                            "secret": {
+                                "@type": "EnvironmentVariable",
+                                "variableName": relay.password_env,
+                            },
+                        },
+                    }
+                },
+            },
+            {
+                "@type": "update",
+                "object": "MtaOutboundStrategy",
+                "value": {"route": f"'{_SMARTHOST_ROUTE_NAME}'"},
+            },
+            {
+                "@type": "upsert",
                 "object": "Account",
                 "matchOn": ["name", "domainId"],
                 "value": {
@@ -227,6 +306,27 @@ class StalwartPlanRenderer:
                         "bind": {"0.0.0.0:8080": True},
                         "useTls": False,
                         "implicitTls": False,
+                    }
+                },
+            },
+            {
+                "@type": "upsert",
+                "object": "NetworkListener",
+                "matchOn": ["name"],
+                "value": {
+                    "lmtp": {
+                        "name": _LMTP_LISTENER_NAME,
+                        "protocol": "lmtp",
+                        "bind": {f"0.0.0.0:{self._lmtp_port}": True},
+                        "useTls": True,
+                        "implicitTls": True,
+                        "tlsClientAuth": {
+                            "@type": "Required",
+                            "caCertificates": {
+                                "@type": "File",
+                                "filePath": f"{_TLS_MOUNT_DIR}/client-ca.pem",
+                            },
+                        },
                     }
                 },
             },

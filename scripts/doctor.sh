@@ -100,6 +100,29 @@ else
 	err "landing page is not reachable at ${LANDING_URL}"
 fi
 
+SMTP_HOST="${SMTP_HOST:-127.0.0.1}"
+SMTP_PORT="${SMTP_PORT:-25}"
+if python3 - "$SMTP_HOST" "$SMTP_PORT" <<'PY'
+import socket, sys
+host, port = sys.argv[1], int(sys.argv[2])
+with socket.create_connection((host, port), timeout=3):
+    pass
+PY
+then
+	ok "SMTP ingress reachable at ${SMTP_HOST}:${SMTP_PORT}"
+else
+	err "SMTP ingress is not reachable at ${SMTP_HOST}:${SMTP_PORT}"
+fi
+
+for service in postfix-ingress postfix-egress postfix-dovecot; do
+	container=$(docker compose ps -q "$service" 2>/dev/null || true)
+	if [[ -n "$container" ]] && [[ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null)" == "true" ]]; then
+		ok "${service} is running"
+	else
+		err "${service} is not running"
+	fi
+done
+
 if [[ "$failed" -ne 0 ]]; then
 	printf '\nAdd this line to /etc/hosts (requires sudo), then restart the browser:\n' >&2
 	printf '   %s\n' "$HOSTS_LINE" >&2

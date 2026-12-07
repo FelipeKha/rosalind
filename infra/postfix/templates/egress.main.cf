@@ -1,0 +1,34 @@
+compatibility_level = 3.6
+maillog_file = /dev/stdout
+
+myhostname = ${POSTFIX_HOSTNAME}
+mydomain = ${MAIL_DOMAIN}
+mydestination =
+local_recipient_maps =
+inet_interfaces = all
+inet_protocols = ipv4
+mynetworks = 172.30.0.0/24
+
+# Internal recipients are handed back to ingress; external recipients use MX.
+transport_maps = pgsql:/etc/postfix/maps/egress_transport_maps.cf
+
+# Submission requires SASL. The credential is bound to the environment's
+# allowed sender address, so one tenant cannot send as another.
+smtpd_sasl_auth_enable = yes
+smtpd_sasl_type = dovecot
+smtpd_sasl_path = inet:${POSTFIX_DOVECOT_HOST}:${POSTFIX_DOVECOT_PORT}
+smtpd_sasl_security_options = noanonymous
+broken_sasl_auth_clients = yes
+smtpd_sender_login_maps = pgsql:/etc/postfix/maps/egress_sender_login_maps.cf
+smtpd_sender_restrictions = reject_sender_login_mismatch, permit_sasl_authenticated
+smtpd_relay_restrictions = permit_sasl_authenticated, reject
+smtpd_recipient_restrictions = permit_sasl_authenticated, reject
+smtpd_helo_required = yes
+disable_vrfy_command = yes
+
+smtpd_tls_security_level = may
+smtp_tls_security_level = may
+
+message_size_limit = 52428800
+smtpd_recipient_limit = 100
+default_process_limit = 100

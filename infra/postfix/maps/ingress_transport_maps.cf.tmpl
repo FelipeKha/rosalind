@@ -1,0 +1,5 @@
+hosts = ${POSTFIX_DB_HOST}:${POSTFIX_DB_PORT}
+user = ${POSTFIX_DB_USER}
+password = ${POSTFIX_DB_PASSWORD}
+dbname = ${POSTFIX_DB_NAME}
+query = SELECT 'lmtp:[' || lmtp_host || ']:' || lmtp_port FROM mail_routing.mailbox_routes WHERE address = lower('%s') AND status IN ('active', 'suspended') AND lmtp_host IS NOT NULL AND lmtp_port IS NOT NULL

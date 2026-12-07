@@ -22,6 +22,12 @@ from rosalind_control_plane.application.ports.mail_persistence import (
     MailPersistence,
     MailPersistenceProvisioner,
 )
+from rosalind_control_plane.application.ports.mail_pki import (
+    MailCertificateAuthority,
+)
+from rosalind_control_plane.application.ports.mail_relay import (
+    MailRelayCredentialStore,
+)
 from rosalind_control_plane.application.ports.mail_runtime import (
     OneShotSpec,
     RuntimeProvisioner,
@@ -30,6 +36,8 @@ from rosalind_control_plane.application.ports.mail_runtime import (
 from rosalind_control_plane.application.ports.stalwart import (
     StalwartConfigurator,
     StalwartIdentity,
+    StalwartRelay,
+    StalwartTlsMaterial,
 )
 from rosalind_control_plane.domain.mail import (
     MailEnvironment,
@@ -65,6 +73,7 @@ class _Names:
         self.recovery = f"{base}-recovery"
         self.container = base
         self.cli = f"{base}-provision"
+        self.lmtp_probe = f"{base}-lmtp-probe"
 
 
 class MailProvisioningService:
@@ -75,10 +84,18 @@ class MailProvisioningService:
         persistence: MailPersistenceProvisioner,
         runtime: RuntimeProvisioner,
         configurator: StalwartConfigurator,
+        pki: MailCertificateAuthority,
+        relay_credentials: MailRelayCredentialStore,
         image: str,
         cli_image: str,
         container_prefix: str = "rosalind-mail",
         gateway_container: str = "rosalind-jmap-gateway",
+        edge_network: str = "rosalind-mail-edge",
+        lmtp_port: int = 24,
+        egress_host: str = "postfix-egress",
+        egress_port: int = 587,
+        ingress_certificate_name: str = "postfix-ingress",
+        probe_image: str = "python:3.14-slim",
         memory_limit: str | None = None,
         nano_cpus: int | None = None,
         readiness_timeout_seconds: float = 60.0,
@@ -92,10 +109,18 @@ class MailProvisioningService:
         self._persistence = persistence
         self._runtime = runtime
         self._configurator = configurator
+        self._pki = pki
+        self._relay_credentials = relay_credentials
         self._image = image
         self._cli_image = cli_image
         self._prefix = container_prefix
         self._gateway_container = gateway_container
+        self._edge_network = edge_network
+        self._lmtp_port = lmtp_port
+        self._egress_host = egress_host
+        self._egress_port = egress_port
+        self._ingress_certificate_name = ingress_certificate_name
+        self._probe_image = probe_image
         self._memory_limit = memory_limit
         self._nano_cpus = nano_cpus
         self._readiness_timeout = readiness_timeout_seconds
@@ -106,12 +131,15 @@ class MailProvisioningService:
         self._sleep = sleep
 
     def ensure_route(self, environment: MailEnvironment) -> None:
-        """Re-assert the gateway attachment for a ready environment."""
+        """Re-assert edge attachments for a ready environment."""
         if environment.status is not MailEnvironmentStatus.READY:
             return
         names = _Names(self._prefix, environment.environment_id)
         self._runtime.ensure_network(names.network)
+        self._runtime.ensure_network(self._edge_network)
         self._runtime.connect_network(self._gateway_container, names.network)
+        if environment.runtime_ref is not None:
+            self._runtime.connect_network(environment.runtime_ref, self._edge_network)
 
     def reconnect_ready_routes(self) -> int:
         """Reattach the gateway to every ready environment network."""
@@ -153,9 +181,17 @@ class MailProvisioningService:
         }
         try:
             self._runtime.ensure_network(names.network)
+            self._runtime.ensure_network(self._edge_network)
             self._runtime.connect_network(self._gateway_container, names.network)
             self._runtime.ensure_volume(names.volume)
             persistence = self._persistence.provision(
+                environment_id=environment.environment_id
+            )
+            certificate = self._pki.ensure_server_certificate(
+                environment_id=environment.environment_id,
+                common_name=names.container,
+            )
+            relay = self._relay_credentials.ensure(
                 environment_id=environment.environment_id
             )
             plan = self._configurator.render(
@@ -163,6 +199,17 @@ class MailProvisioningService:
                 persistence=persistence,
                 identity=request.identity,
                 recovery_endpoint=f"http://{names.recovery}:8080",
+                tls=StalwartTlsMaterial(
+                    certificate_path=certificate.certificate_path,
+                    private_key_path=certificate.private_key_path,
+                    client_ca_path=self._pki.ca_certificate_path(),
+                ),
+                relay=StalwartRelay(
+                    host=self._egress_host,
+                    port=self._egress_port,
+                    username=relay.username,
+                    password=relay.password,
+                ),
             )
             recovery = self._runtime.ensure_container(
                 self._spec(
@@ -172,6 +219,7 @@ class MailProvisioningService:
                     plan.recovery_environment,
                     labels,
                     container_name=names.recovery,
+                    extra_mounts=plan.mounts,
                 )
             )
             self._runtime.start(recovery.runtime_ref)
@@ -215,16 +263,21 @@ class MailProvisioningService:
                     plan.container_environment,
                     labels,
                     container_name=names.container,
+                    extra_mounts=plan.mounts,
                 )
             )
             self._runtime.start(handle.runtime_ref)
+            self._runtime.connect_network(handle.runtime_ref, self._edge_network)
             self._wait_ready(handle.runtime_ref)
+            self._probe_lmtp(names, labels)
 
             self._registry.update_details(
                 environment.environment_id,
                 ProvisioningDetails(
                     runtime_ref=handle.runtime_ref,
                     private_endpoint=handle.private_endpoint,
+                    lmtp_host=names.container,
+                    lmtp_port=self._lmtp_port,
                     volume_ref=names.volume,
                     postgres_cluster_id=persistence.postgres_cluster_id,
                     database_name=persistence.database_name,
@@ -309,6 +362,7 @@ class MailProvisioningService:
             self._runtime.remove(environment.runtime_ref)
         self._runtime.disconnect_network(self._gateway_container, names.network)
         self._runtime.remove_network(names.network)
+        self._relay_credentials.revoke(environment_id=environment.environment_id)
         if purge_data:
             persistence = _persistence_of(environment)
             self._persistence.deprovision(
@@ -328,9 +382,12 @@ class MailProvisioningService:
         labels: dict[str, str],
         *,
         container_name: str,
+        extra_mounts: Mapping[str, Mapping[str, str]] | None = None,
     ) -> RuntimeSpec:
         container_env = dict(container_environment)
-        mounts: dict[str, dict[str, str]] = {}
+        mounts: dict[str, dict[str, str]] = {
+            host: dict(config) for host, config in (extra_mounts or {}).items()
+        }
         if self._ca_bundle_path:
             container_env["SSL_CERT_FILE"] = "/certs/rootCA.pem"
             mounts[self._ca_bundle_path] = {
@@ -350,6 +407,53 @@ class MailProvisioningService:
             memory_limit=self._memory_limit,
             nano_cpus=self._nano_cpus,
         )
+
+    def _probe_lmtp(self, names: _Names, labels: dict[str, str]) -> None:
+        """Verify the private LMTP listener accepts our ingress certificate.
+
+        This is a real mutual-TLS handshake, not a TCP check: it fails if the
+        server certificate is untrusted, the listener does not require/accept
+        our client certificate, or the hostname does not match.
+        """
+        client = self._pki.ensure_client_certificate(
+            common_name=self._ingress_certificate_name
+        )
+        ca_path = self._pki.ca_certificate_path()
+        script = (
+            "import socket,ssl;"
+            "ctx=ssl.create_default_context(cafile='/certs/ca.pem');"
+            "ctx.load_cert_chain('/certs/client.pem','/certs/client-key.pem');"
+            f"s=socket.create_connection(('{names.container}',{self._lmtp_port}),"
+            "timeout=10);"
+            f"ss=ctx.wrap_socket(s,server_hostname='{names.container}');"
+            "ss.close()"
+        )
+        exit_code = self._runtime.run_oneshot(
+            OneShotSpec(
+                image=self._probe_image,
+                command=("python", "-c", script),
+                environment={},
+                network_name=self._edge_network,
+                mounts={
+                    ca_path: {"bind": "/certs/ca.pem", "mode": "ro"},
+                    client.certificate_path: {
+                        "bind": "/certs/client.pem",
+                        "mode": "ro",
+                    },
+                    client.private_key_path: {
+                        "bind": "/certs/client-key.pem",
+                        "mode": "ro",
+                    },
+                },
+                name=names.lmtp_probe,
+                labels=labels,
+                timeout_seconds=self._oneshot_timeout,
+            )
+        )
+        if exit_code != 0:
+            raise MailProvisioningError(
+                f"LMTP mTLS probe for {names.container} exited with {exit_code}"
+            )
 
     def _wait_ready(self, runtime_ref: str) -> None:
         deadline = self._clock() + self._readiness_timeout

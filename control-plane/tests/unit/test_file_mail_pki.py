@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import uuid
+from pathlib import Path
+
+from cryptography import x509
+from cryptography.x509.oid import ExtendedKeyUsageOID
+
+from rosalind_control_plane.adapters.outbound.file_mail_pki import (
+    FileMailCertificateAuthority,
+)
+
+
+def test_ca_and_certificates_are_issued_and_reused(tmp_path: Path) -> None:
+    ca = FileMailCertificateAuthority(root=tmp_path / "pki")
+    ca_path = Path(ca.ca_certificate_path())
+    assert ca_path.exists()
+
+    environment_id = uuid.uuid4()
+    server = ca.ensure_server_certificate(
+        environment_id=environment_id, common_name="rosalind-mail-abc"
+    )
+    client = ca.ensure_client_certificate(common_name="postfix-ingress")
+
+    assert Path(server.certificate_path).exists()
+    assert Path(server.private_key_path).exists()
+    assert Path(client.certificate_path).exists()
+    assert Path(server.private_key_path).stat().st_mode & 0o777 == 0o600
+
+    again = ca.ensure_server_certificate(
+        environment_id=environment_id, common_name="rosalind-mail-abc"
+    )
+    assert again == server
+
+    server_certificate = x509.load_pem_x509_certificate(
+        Path(server.certificate_path).read_bytes()
+    )
+    sans = server_certificate.extensions.get_extension_for_class(
+        x509.SubjectAlternativeName
+    ).value
+    assert "rosalind-mail-abc" in sans.get_values_for_type(x509.DNSName)
+    server_eku = server_certificate.extensions.get_extension_for_class(
+        x509.ExtendedKeyUsage
+    ).value
+    assert ExtendedKeyUsageOID.SERVER_AUTH in server_eku
+
+    client_certificate = x509.load_pem_x509_certificate(
+        Path(client.certificate_path).read_bytes()
+    )
+    client_eku = client_certificate.extensions.get_extension_for_class(
+        x509.ExtendedKeyUsage
+    ).value
+    assert ExtendedKeyUsageOID.CLIENT_AUTH in client_eku
