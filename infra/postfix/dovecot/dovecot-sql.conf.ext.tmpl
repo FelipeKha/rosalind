@@ -1,0 +1,4 @@
+driver = pgsql
+connect = host=${POSTFIX_DB_HOST} port=${POSTFIX_DB_PORT} dbname=${POSTFIX_DB_NAME} user=${POSTFIX_DB_USER} password=${POSTFIX_DB_PASSWORD}
+default_pass_scheme = SSHA256
+password_query = SELECT username AS user, password_verifier AS password FROM control.mail_relay_credentials WHERE username = '%u' AND status = 'active'

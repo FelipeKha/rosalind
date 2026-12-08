@@ -1,0 +1,40 @@
+compatibility_level = 3.6
+maillog_file = /dev/stdout
+
+myhostname = ${POSTFIX_HOSTNAME}
+mydomain = ${MAIL_DOMAIN}
+mydestination =
+local_recipient_maps =
+inet_interfaces = all
+inet_protocols = ipv4
+mynetworks = 172.31.0.0/24
+
+# Recipient routing is driven by the control-plane projection; no reload is
+# needed when a mailbox appears or moves.
+relay_domains = pgsql:/etc/postfix/maps/relay_domains.cf
+relay_recipient_maps = pgsql:/etc/postfix/maps/relay_recipient_maps.cf
+transport_maps = pgsql:/etc/postfix/maps/ingress_transport_maps.cf
+
+smtpd_recipient_restrictions = check_recipient_access pgsql:/etc/postfix/maps/check_recipient_access.cf, reject_unauth_destination
+# Tenants and the internal egress link must not inject mail on the public MX.
+smtpd_client_restrictions = check_client_access cidr:/etc/postfix/rosalind/static/reject_internal.cidr
+smtpd_helo_required = yes
+disable_vrfy_command = yes
+
+# Public TLS is added in the deliverability phase; this listener still accepts
+# plaintext SMTP on the private/test path.
+smtpd_tls_security_level = may
+smtp_tls_security_level = may
+
+message_size_limit = 52428800
+smtpd_recipient_limit = 100
+default_process_limit = 100
+
+# Final delivery to each environment's private LMTP listener over mutual TLS.
+lmtp_tls_security_level = verify
+lmtp_tls_CAfile = ${POSTFIX_LMTP_CA}
+lmtp_tls_cert_file = ${POSTFIX_LMTP_CERT}
+lmtp_tls_key_file = ${POSTFIX_LMTP_KEY}
+lmtp_tls_wrappermode = yes
+lmtp_tls_mandatory_protocols = >=TLSv1.2
+lmtp_lhlo_name = ${POSTFIX_HOSTNAME}

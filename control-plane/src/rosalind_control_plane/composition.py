@@ -12,8 +12,14 @@ from pathlib import Path
 from rosalind_control_plane.adapters.outbound.control_mail_environments import (
     ControlMailEnvironmentRegistry,
 )
+from rosalind_control_plane.adapters.outbound.control_mail_relay import (
+    ControlMailRelayCredentials,
+)
 from rosalind_control_plane.adapters.outbound.docker_runtime import (
     DockerRuntimeProvisioner,
+)
+from rosalind_control_plane.adapters.outbound.file_mail_pki import (
+    FileMailCertificateAuthority,
 )
 from rosalind_control_plane.adapters.outbound.file_secrets import FileSecretStore
 from rosalind_control_plane.adapters.outbound.mail_persistence import (
@@ -57,16 +63,32 @@ def build_mail_provisioning_service(
         postgres_port=config.mail_postgres_port,
         s3_endpoint_url=config.mail_s3_endpoint,
         s3_region=config.mail_s3_region,
+        lmtp_port=config.mail_lmtp_port,
+    )
+    pki = FileMailCertificateAuthority(
+        root=Path(config.mail_pki_root),
+        valid_days=config.mail_certificate_valid_days,
+        renew_before_days=config.mail_certificate_renew_before_days,
     )
     return MailProvisioningService(
         registry=ControlMailEnvironmentRegistry(config.control_database_url),
         persistence=persistence,
         runtime=DockerRuntimeProvisioner(),
         configurator=configurator,
+        pki=pki,
+        relay_credentials=ControlMailRelayCredentials(
+            config.control_database_url, secrets=secrets
+        ),
         image=config.mail_image,
         cli_image=config.mail_cli_image,
         container_prefix=config.mail_container_prefix,
         gateway_container=config.mail_gateway_container,
+        edge_network=config.mail_edge_network,
+        lmtp_port=config.mail_lmtp_port,
+        egress_host=config.mail_egress_host,
+        egress_port=config.mail_egress_port,
+        ingress_certificate_name=config.mail_ingress_certificate_name,
+        probe_image=config.mail_probe_image,
         memory_limit=config.mail_memory_limit,
         nano_cpus=config.mail_nano_cpus,
         readiness_timeout_seconds=config.mail_readiness_timeout_seconds,

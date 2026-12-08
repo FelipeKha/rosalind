@@ -1,0 +1,5 @@
+hosts = ${POSTFIX_DB_HOST}:${POSTFIX_DB_PORT}
+user = ${POSTFIX_DB_USER}
+password = ${POSTFIX_DB_PASSWORD}
+dbname = ${POSTFIX_DB_NAME}
+query = SELECT domain FROM mail_routing.mail_domains WHERE domain = '%s' AND status = 'active'

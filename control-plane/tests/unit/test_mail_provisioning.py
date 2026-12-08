@@ -12,6 +12,8 @@ from rosalind_control_plane.application.ports.mail_environments import (
 from rosalind_control_plane.application.ports.mail_persistence import (
     MailPersistence,
 )
+from rosalind_control_plane.application.ports.mail_pki import IssuedCertificate
+from rosalind_control_plane.application.ports.mail_relay import RelayCredentials
 from rosalind_control_plane.application.ports.mail_runtime import (
     OneShotSpec,
     RuntimeHandle,
@@ -28,6 +30,7 @@ from rosalind_control_plane.application.services.mail_provisioning import (
     MailProvisioningService,
 )
 from rosalind_control_plane.domain.mail import (
+    CURRENT_MAIL_CONFIG_VERSION,
     MailEnvironment,
     MailEnvironmentStatus,
     RuntimeType,
@@ -140,6 +143,38 @@ class FakePersistence:
         self.deprovisioned.append(environment_id)
 
 
+class FakePki:
+    def ca_certificate_path(self) -> str:
+        return "/tmp/pki/ca.pem"
+
+    def ensure_server_certificate(
+        self, *, environment_id: uuid.UUID, common_name: str
+    ) -> IssuedCertificate:
+        return IssuedCertificate(
+            certificate_path=f"/tmp/pki/{common_name}.pem",
+            private_key_path=f"/tmp/pki/{common_name}-key.pem",
+        )
+
+    def ensure_client_certificate(self, *, common_name: str) -> IssuedCertificate:
+        return IssuedCertificate(
+            certificate_path=f"/tmp/pki/{common_name}.pem",
+            private_key_path=f"/tmp/pki/{common_name}-key.pem",
+        )
+
+
+class FakeRelayCredentials:
+    def __init__(self) -> None:
+        self.revoked: list[uuid.UUID] = []
+
+    def ensure(self, *, environment_id: uuid.UUID) -> RelayCredentials:
+        return RelayCredentials(
+            username=f"relay-{environment_id.hex}", password="relay-password"
+        )
+
+    def revoke(self, *, environment_id: uuid.UUID) -> None:
+        self.revoked.append(environment_id)
+
+
 class FakeRuntime:
     def __init__(self, *, oneshot_exit: int = 0, healthy: bool = True) -> None:
         self.calls: list[tuple[str, ...]] = []
@@ -196,6 +231,8 @@ class FakeConfigurator:
         persistence: MailPersistence,
         identity: StalwartIdentity,
         recovery_endpoint: str,
+        tls: object,
+        relay: object,
     ) -> StalwartPlan:
         return StalwartPlan(
             config_path="/tmp/config.json",
@@ -204,6 +241,7 @@ class FakeConfigurator:
             container_environment={"A": "1"},
             recovery_environment={"B": "2"},
             cli_environment={"C": "3"},
+            mounts={},
         )
 
 
@@ -244,9 +282,12 @@ def _service(
         persistence=persistence,
         runtime=runtime,
         configurator=FakeConfigurator(),
+        pki=FakePki(),
+        relay_credentials=FakeRelayCredentials(),
         image="stalwart:test",
         cli_image="cli:test",
         gateway_container="rosalind-jmap-gateway",
+        edge_network="rosalind-mail-edge",
         readiness_timeout_seconds=readiness_timeout,
         readiness_poll_seconds=0.1,
         clock=IncrementingClock(),
@@ -294,12 +335,15 @@ def test_provision_retry_is_idempotent_once_ready() -> None:
     second = service.provision(request)
 
     network = "rosalind-mail-" + first.environment_id.hex + "-net"
+    runtime_ref = "ref-rosalind-mail-" + first.environment_id.hex
     assert first.environment_id == second.environment_id
     assert second.status is MailEnvironmentStatus.READY
-    # A ready environment only re-asserts gateway routing; it never re-provisions.
+    # A ready environment only re-asserts edge routing; it never re-provisions.
     assert runtime.calls[calls_before:] == [
         ("network", network),
+        ("network", "rosalind-mail-edge"),
         ("connect-network", "rosalind-jmap-gateway", network),
+        ("connect-network", runtime_ref, "rosalind-mail-edge"),
     ]
     assert persistence.provisioned == [first.environment_id]
 
@@ -442,7 +486,9 @@ def test_two_accounts_get_distinct_environments() -> None:
     assert first.private_endpoint != second.private_endpoint
     assert persistence.provisioned == [first.environment_id, second.environment_id]
     isolated_networks = {
-        call[2] for call in runtime.calls if call[0] == "connect-network"
+        call[2]
+        for call in runtime.calls
+        if call[0] == "connect-network" and call[2] != "rosalind-mail-edge"
     }
     assert len(isolated_networks) == 2
     assert len(registry.environments) == 2
@@ -485,3 +531,33 @@ def test_delete_with_purge_removes_data() -> None:
         "rosalind-jmap-gateway",
         "rosalind-mail-" + environment.environment_id.hex + "-net",
     ) in runtime.calls
+
+
+def test_upgrade_recreates_container_and_sets_lmtp_route() -> None:
+    service, registry, _, runtime = _service()
+    environment = service.provision(_request())
+    registry.environments[environment.environment_id] = replace(
+        environment, lmtp_host=None, lmtp_port=None, config_version=0
+    )
+    runtime.calls.clear()
+
+    upgraded = service.upgrade(environment.environment_id, _request().identity)
+
+    name = "rosalind-mail-" + environment.environment_id.hex
+    assert upgraded.status is MailEnvironmentStatus.READY
+    assert upgraded.lmtp_host == name
+    assert upgraded.lmtp_port == 24
+    assert upgraded.config_version == CURRENT_MAIL_CONFIG_VERSION
+    assert ("remove", name) in runtime.calls
+    assert ("container", name) in runtime.calls
+
+
+def test_upgrade_is_noop_once_config_is_current() -> None:
+    service, _, _, runtime = _service()
+    environment = service.provision(_request())
+    runtime.calls.clear()
+
+    result = service.upgrade(environment.environment_id, _request().identity)
+
+    assert result.config_version == CURRENT_MAIL_CONFIG_VERSION
+    assert runtime.calls == []

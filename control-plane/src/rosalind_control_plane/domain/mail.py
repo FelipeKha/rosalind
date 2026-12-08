@@ -16,6 +16,7 @@ from datetime import datetime
 from enum import StrEnum
 
 __all__ = [
+    "CURRENT_MAIL_CONFIG_VERSION",
     "MalformedTransitionError",
     "MailEnvironment",
     "MailEnvironmentStatus",
@@ -23,6 +24,10 @@ __all__ = [
     "can_transition",
     "validate_transition",
 ]
+
+#: Version of the rendered Stalwart plan. Bump this whenever the plan changes so
+#: the reconciler re-applies it to environments that are already ``ready``.
+CURRENT_MAIL_CONFIG_VERSION: int = 5
 
 
 class RuntimeType(StrEnum):
@@ -127,6 +132,8 @@ class MailEnvironment:
     runtime_type: RuntimeType = RuntimeType.DOCKER
     runtime_ref: str | None = None
     private_endpoint: str | None = None
+    lmtp_host: str | None = None
+    lmtp_port: int | None = None
     volume_ref: str | None = None
     postgres_cluster_id: str | None = None
     database_name: str | None = None
@@ -135,6 +142,7 @@ class MailEnvironment:
     s3_secret_ref: str | None = None
     object_prefix: str | None = None
     config_ref: str | None = None
+    config_version: int = 0
     provisioning_operation_id: str | None = None
     last_readiness_at: datetime | None = None
     last_readiness_ok: bool | None = None

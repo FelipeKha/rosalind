@@ -75,6 +75,124 @@ services:
       retries: 24
       start_period: 10s
 
+  # Shared SMTP ingress: public MX on :25 and an internal :2525 listener that
+  # only the authenticated egress may use. It reaches each environment's private
+  # LMTP listener over mutual TLS.
+  postfix-ingress:
+    build:
+      context: ./infra/postfix
+    image: rosalind-postfix:local
+    container_name: rosalind-postfix-ingress
+    hostname: postfix-ingress
+    restart: unless-stopped
+    environment:
+      POSTFIX_ROLE: ingress
+      POSTFIX_HOSTNAME: postfix-ingress
+      MAIL_DOMAIN: ${ROSALIND_DB_MAIL_DOMAIN:-rosalind.test}
+      POSTFIX_DB_HOST: postgres
+      POSTFIX_DB_PORT: "5432"
+      POSTFIX_DB_NAME: rosalind_control
+      POSTFIX_DB_USER: ${ROSALIND_DB_MAIL_ROUTING_USER:-postfix_router}
+      POSTFIX_DB_PASSWORD: ${ROSALIND_DB_MAIL_ROUTING_PASSWORD:-postfix_router}
+      POSTFIX_LMTP_CA: /etc/postfix/pki/ca.pem
+      POSTFIX_LMTP_CERT: /etc/postfix/pki/clients/postfix-ingress.pem
+      POSTFIX_LMTP_KEY: /etc/postfix/pki/clients/postfix-ingress-key.pem
+      POSTFIX_INTERNAL_PORT: "2525"
+    ports:
+      - "127.0.0.1:${POSTFIX_SMTP_PORT:-25}:25"
+    volumes:
+      - postfix_ingress_queue:/var/spool/postfix
+      # Mount only the material ingress needs. Mounting the whole PKI root
+      # would expose the CA private key to this container.
+      - ${HOME}/.rosalind/mail/pki/ca.pem:/etc/postfix/pki/ca.pem:ro
+      - ${HOME}/.rosalind/mail/pki/clients/postfix-ingress.pem:/etc/postfix/pki/clients/postfix-ingress.pem:ro
+      - ${HOME}/.rosalind/mail/pki/clients/postfix-ingress-key.pem:/etc/postfix/pki/clients/postfix-ingress-key.pem:ro
+    networks:
+      default:
+      mail-edge:
+        aliases:
+          - postfix-ingress-edge
+      mail-edge-internal:
+        aliases:
+          - postfix-ingress-internal
+    depends_on:
+      control-plane-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "postfix status >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  # Shared outbound relay. Only authenticated Stalwart instances may submit;
+  # sender/credential binding prevents cross-tenant spoofing.
+  postfix-egress:
+    build:
+      context: ./infra/postfix
+    image: rosalind-postfix:local
+    container_name: rosalind-postfix-egress
+    hostname: postfix-egress
+    restart: unless-stopped
+    environment:
+      POSTFIX_ROLE: egress
+      POSTFIX_HOSTNAME: postfix-egress
+      MAIL_DOMAIN: ${ROSALIND_DB_MAIL_DOMAIN:-rosalind.test}
+      POSTFIX_DB_HOST: postgres
+      POSTFIX_DB_PORT: "5432"
+      POSTFIX_DB_NAME: rosalind_control
+      POSTFIX_DB_USER: ${ROSALIND_DB_MAIL_ROUTING_USER:-postfix_router}
+      POSTFIX_DB_PASSWORD: ${ROSALIND_DB_MAIL_ROUTING_PASSWORD:-postfix_router}
+      POSTFIX_INTERNAL_HOST: postfix-ingress-internal
+      POSTFIX_INTERNAL_PORT: "2525"
+    volumes:
+      - postfix_egress_queue:/var/spool/postfix
+      - postfix_dovecot_auth:/var/spool/postfix/dovecot-auth
+    networks:
+      default:
+      mail-edge:
+      mail-edge-internal:
+    depends_on:
+      control-plane-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      postfix-dovecot:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "postfix status >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  # Dovecot SASL backend for egress submission. Reads only the relay credential
+  # verifiers through the read-only routing role.
+  postfix-dovecot:
+    build:
+      context: ./infra/postfix/dovecot
+    container_name: rosalind-postfix-dovecot
+    hostname: postfix-dovecot
+    restart: unless-stopped
+    environment:
+      POSTFIX_DB_HOST: postgres
+      POSTFIX_DB_PORT: "5432"
+      POSTFIX_DB_NAME: rosalind_control
+      POSTFIX_DB_USER: ${ROSALIND_DB_MAIL_ROUTING_USER:-postfix_router}
+      POSTFIX_DB_PASSWORD: ${ROSALIND_DB_MAIL_ROUTING_PASSWORD:-postfix_router}
+    volumes:
+      - postfix_dovecot_auth:/var/spool/postfix/dovecot-auth
+    networks:
+      - default
+      - mail-edge
+    depends_on:
+      control-plane-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+
   keycloak-db:
     image: postgres:18
     environment:
@@ -175,11 +293,18 @@ services:
       [
         "sh",
         "-c",
-        "python scripts/bootstrap_database.py && alembic upgrade head",
+        "python scripts/bootstrap_database.py && alembic upgrade head && python scripts/bootstrap_mail_routing.py",
       ]
     environment:
       ROSALIND_DB_CONTROL_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/rosalind_control
       ROSALIND_DB_DATABASE_ADMIN_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/postgres
+      ROSALIND_DB_MAIL_DOMAIN: ${ROSALIND_DB_MAIL_DOMAIN:-rosalind.test}
+      ROSALIND_DB_MAIL_ROUTING_USER: ${ROSALIND_DB_MAIL_ROUTING_USER:-postfix_router}
+      ROSALIND_DB_MAIL_ROUTING_PASSWORD: ${ROSALIND_DB_MAIL_ROUTING_PASSWORD:-postfix_router}
+      ROSALIND_DB_MAIL_PKI_ROOT: ${HOME}/.rosalind/mail/pki
+      ROSALIND_DB_MAIL_INGRESS_CERTIFICATE_NAME: postfix-ingress
+    volumes:
+      - ${HOME}/.rosalind:${HOME}/.rosalind
     depends_on:
       postgres:
         condition: service_healthy
@@ -207,6 +332,14 @@ services:
       ROSALIND_DB_MAIL_S3_ACCESS_KEY: ${MAIL_S3_ACCESS_KEY_ID:-rosalind_mail}
       ROSALIND_DB_MAIL_S3_SECRET_KEY: ${MAIL_S3_SECRET_KEY:-rosalind_mail}
       ROSALIND_DB_MAIL_GATEWAY_CONTAINER: rosalind-jmap-gateway
+      ROSALIND_DB_MAIL_INGRESS_CONTAINER: rosalind-postfix-ingress
+      ROSALIND_DB_MAIL_EGRESS_CONTAINER: rosalind-postfix-egress
+      ROSALIND_DB_MAIL_LMTP_PORT: ${ROSALIND_DB_MAIL_LMTP_PORT:-24}
+      ROSALIND_DB_MAIL_EGRESS_HOST: postfix-egress
+      ROSALIND_DB_MAIL_EGRESS_PORT: ${ROSALIND_DB_MAIL_EGRESS_PORT:-587}
+      ROSALIND_DB_MAIL_PKI_ROOT: ${HOME}/.rosalind/mail/pki
+      ROSALIND_DB_MAIL_INGRESS_CERTIFICATE_NAME: postfix-ingress
+      ROSALIND_DB_MAIL_PROBE_IMAGE: ${ROSALIND_DB_MAIL_PROBE_IMAGE:-python:3.14-slim}
       ROSALIND_DB_MAIL_CONFIG_ROOT: ${HOME}/.rosalind/mail/config
       ROSALIND_DB_MAIL_CA_BUNDLE_PATH: ${HOME}/.rosalind/ca/rootCA.pem
       ROSALIND_DB_SECRET_ROOT: ${HOME}/.rosalind/secrets
@@ -410,7 +543,22 @@ volumes:
   keycloak_db_data:
   mail_postgres_data:
   mail_seaweedfs_data:
+  postfix_ingress_queue:
+  postfix_egress_queue:
+  postfix_dovecot_auth:
   temporal_postgres_data:
   bulwark_data:
   caddy_data:
   caddy_config:
+
+networks:
+  mail-edge:
+    name: rosalind-mail-edge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  mail-edge-internal:
+    name: rosalind-mail-edge-internal
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24

@@ -55,7 +55,27 @@ class Settings(BaseSettings):
     mail_audience: str = "stalwart-mail"
     mail_container_prefix: str = "rosalind-mail"
     mail_gateway_container: str = "rosalind-jmap-gateway"
+    # Shared SMTP edge. Ingress and egress are attached to each ready
+    # environment's private network by the provisioner, exactly like the
+    # gateway, so mailbox instances never need published ports.
+    mail_ingress_container: str = "rosalind-postfix-ingress"
+    mail_egress_container: str = "rosalind-postfix-egress"
+    mail_edge_network: str = "rosalind-mail-edge"
+    mail_lmtp_port: int = 24
+    mail_egress_host: str = "postfix-egress"
+    mail_egress_port: int = 587
+    mail_probe_image: str = "python:3.14-slim"
+    # Least-privilege role Postfix uses to read the routing projection and the
+    # SASL verifier table. Override the password outside development.
+    mail_routing_user: str = "postfix_router"
+    mail_routing_password: str = "postfix_router"
     mail_config_root: str = str(Path.home() / ".rosalind" / "mail" / "config")
+    # Internal mail PKI used for mTLS between Postfix ingress and each
+    # environment's LMTP listener. Private keys stay under this root.
+    mail_pki_root: str = str(Path.home() / ".rosalind" / "mail" / "pki")
+    mail_certificate_valid_days: int = 365
+    mail_certificate_renew_before_days: int = 30
+    mail_ingress_certificate_name: str = "postfix-ingress"
     secret_root: str = str(Path.home() / ".rosalind" / "secrets")
     mail_database_admin_url: str = (
         "postgresql+psycopg://rosalind_mail:rosalind_mail@localhost:5433/postgres"

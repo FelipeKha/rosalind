@@ -22,6 +22,7 @@ up:
     docker compose up -d --wait postgres seaweedfs keycloak-db keycloak mail-postgres mail-seaweedfs temporal-postgres temporal temporal-ui
     ./keycloak/scripts/bootstrap-dev.sh
     docker compose up -d
+    docker compose up -d --wait postfix-dovecot postfix-ingress postfix-egress
     @./scripts/doctor.sh || true
 
 # Diagnose the local stack (rosalind.test edge, Keycloak, gateway, Bulwark, onboarding API)
@@ -78,6 +79,28 @@ dev-mcp:
 # Show running per-user Stalwart environments
 mail-ps:
     docker ps --filter name=rosalind-mail-
+
+# Show the shared SMTP edge services
+mail-smtp-ps:
+    docker compose ps postfix-ingress postfix-egress postfix-dovecot
+
+# Inspect both Postfix queues
+mail-queues:
+    docker compose exec -T postfix-ingress mailq
+    docker compose exec -T postfix-egress mailq
+
+postfix-ingress-logs:
+    docker compose logs -f postfix-ingress
+
+postfix-egress-logs:
+    docker compose logs -f postfix-egress
+
+postfix-dovecot-logs:
+    docker compose logs -f postfix-dovecot
+
+# End-to-end SMTP smoke test (inbound, outbound sink, and A->B)
+mail-smoke:
+    ./scripts/mail-smoke.sh
 
 bulwark-up:
     docker compose up -d bulwark

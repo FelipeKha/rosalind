@@ -112,6 +112,8 @@ class ControlMailEnvironmentRegistry:
             row = self._require(session, environment_id)
             row.runtime_ref = details.runtime_ref
             row.private_endpoint = details.private_endpoint
+            row.lmtp_host = details.lmtp_host
+            row.lmtp_port = details.lmtp_port
             row.volume_ref = details.volume_ref
             row.postgres_cluster_id = details.postgres_cluster_id
             row.database_name = details.database_name
@@ -120,6 +122,8 @@ class ControlMailEnvironmentRegistry:
             row.s3_secret_ref = details.s3_secret_ref
             row.object_prefix = details.object_prefix
             row.config_ref = details.config_ref
+            if details.config_version is not None:
+                row.config_version = details.config_version
             session.commit()
 
     def update_status(
@@ -162,6 +166,8 @@ def _to_domain(row: MailEnvironmentRow) -> MailEnvironment:
         runtime_type=RuntimeType(row.runtime_type),
         runtime_ref=row.runtime_ref,
         private_endpoint=row.private_endpoint,
+        lmtp_host=row.lmtp_host,
+        lmtp_port=row.lmtp_port,
         volume_ref=row.volume_ref,
         postgres_cluster_id=row.postgres_cluster_id,
         database_name=row.database_name,
@@ -170,6 +176,7 @@ def _to_domain(row: MailEnvironmentRow) -> MailEnvironment:
         s3_secret_ref=row.s3_secret_ref,
         object_prefix=row.object_prefix,
         config_ref=row.config_ref,
+        config_version=row.config_version,
         provisioning_operation_id=row.provisioning_operation_id,
         last_readiness_at=row.last_readiness_at,
         last_readiness_ok=row.last_readiness_ok,
