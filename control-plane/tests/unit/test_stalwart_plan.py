@@ -163,7 +163,7 @@ def test_render_writes_config_and_plan(tmp_path: Path) -> None:
         tls.client_ca_path,
     }
 
-    assert Path(plan.plan_path).stat().st_mode & 0o777 == 0o600
+    assert Path(plan.plan_path).stat().st_mode & 0o777 == 0o644
     assert Path(plan.config_path).stat().st_mode & 0o777 == 0o644
 
 

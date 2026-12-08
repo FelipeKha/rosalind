@@ -25,7 +25,15 @@ def test_ca_and_certificates_are_issued_and_reused(tmp_path: Path) -> None:
     assert Path(server.certificate_path).exists()
     assert Path(server.private_key_path).exists()
     assert Path(client.certificate_path).exists()
-    assert Path(server.private_key_path).stat().st_mode & 0o777 == 0o600
+    # Server/client material is read by unprivileged containers, so it is
+    # world-readable (protected on the host by its 0700 parent directory).
+    assert Path(server.private_key_path).stat().st_mode & 0o777 == 0o644
+    assert Path(server.certificate_path).stat().st_mode & 0o777 == 0o644
+    assert Path(client.private_key_path).stat().st_mode & 0o777 == 0o644
+    assert Path(client.certificate_path).stat().st_mode & 0o777 == 0o644
+    assert Path(ca_path).stat().st_mode & 0o777 == 0o644
+    # The CA private key never leaves the control plane.
+    assert (ca_path.parent / "ca-key.pem").stat().st_mode & 0o777 == 0o600
 
     again = ca.ensure_server_certificate(
         environment_id=environment_id, common_name="rosalind-mail-abc"

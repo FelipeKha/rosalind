@@ -6,8 +6,10 @@ This adapter writes two files per environment under the configured root:
 * ``plan.ndjson`` — the idempotent provisioning plan (domain, account, stores,
   listeners, OIDC directory).
 
-Secrets are passed to the containers as environment variables; the plan only
-contains the recovery administrator password, and the file is written ``0600``.
+Secrets are passed to the containers as environment variables; the plan
+contains no secrets (only environment-variable references), so it is written
+``0644``. That lets the unprivileged Stalwart CLI container read the
+bind-mounted file.
 """
 
 from __future__ import annotations
@@ -88,7 +90,7 @@ class StalwartPlanRenderer:
                 for line in self._plan(persistence, identity, relay=relay)
             )
             + "\n",
-            0o600,
+            0o644,
         )
 
         container_environment = {

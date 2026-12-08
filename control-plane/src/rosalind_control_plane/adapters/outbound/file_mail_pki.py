@@ -2,8 +2,14 @@
 
 The control plane is the only issuer. It signs one server certificate per mail
 environment (the LMTP listener) and one client certificate for the shared
-Postfix ingress. Private keys are written ``0600`` under the configured root;
-the CA key never leaves that root.
+Postfix ingress. The CA private key is written ``0600`` and never mounted into
+any container.
+
+Certificates are public and written ``0644``. Per-environment server keys and
+the shared ingress client key are also ``0644`` because they are bind-mounted
+read-only into unprivileged containers (the Stalwart pod and Postfix's LMTP
+delivery agent) that must read them. On the host they remain unreachable by
+other users: each lives inside a ``0700`` directory under the configured root.
 """
 
 from __future__ import annotations
@@ -131,9 +137,11 @@ class FileMailCertificateAuthority:
             )
         )
         certificate = builder.sign(ca_key, hashes.SHA256())
-        self._write_key(key_path, key)
+        self._write_key(key_path, key, 0o644)
         self._write(
-            certificate_path, certificate.public_bytes(serialization.Encoding.PEM)
+            certificate_path,
+            certificate.public_bytes(serialization.Encoding.PEM),
+            0o644,
         )
         return IssuedCertificate(str(certificate_path), str(key_path))
 
@@ -187,9 +195,11 @@ class FileMailCertificateAuthority:
             )
             .sign(key, hashes.SHA256())
         )
-        self._write_key(key_path, key)
+        self._write_key(key_path, key, 0o600)
         self._write(
-            certificate_path, certificate.public_bytes(serialization.Encoding.PEM)
+            certificate_path,
+            certificate.public_bytes(serialization.Encoding.PEM),
+            0o644,
         )
         return certificate_path, key
 
@@ -226,7 +236,7 @@ class FileMailCertificateAuthority:
         return key
 
     @staticmethod
-    def _write_key(path: Path, key: rsa.RSAPrivateKey) -> None:
+    def _write_key(path: Path, key: rsa.RSAPrivateKey, mode: int) -> None:
         FileMailCertificateAuthority._write(
             path,
             key.private_bytes(
@@ -234,12 +244,13 @@ class FileMailCertificateAuthority:
                 format=serialization.PrivateFormat.PKCS8,
                 encryption_algorithm=serialization.NoEncryption(),
             ),
+            mode,
         )
 
     @staticmethod
-    def _write(path: Path, content: bytes) -> None:
+    def _write(path: Path, content: bytes, mode: int) -> None:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         temporary = path.with_suffix(path.suffix + ".tmp")
         temporary.write_bytes(content)
-        os.chmod(temporary, 0o600)
+        os.chmod(temporary, mode)
         os.replace(temporary, path)

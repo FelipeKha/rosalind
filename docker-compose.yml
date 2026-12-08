@@ -102,7 +102,11 @@ services:
       - "127.0.0.1:${POSTFIX_SMTP_PORT:-25}:25"
     volumes:
       - postfix_ingress_queue:/var/spool/postfix
-      - ${HOME}/.rosalind/mail/pki:/etc/postfix/pki:ro
+      # Mount only the material ingress needs. Mounting the whole PKI root
+      # would expose the CA private key to this container.
+      - ${HOME}/.rosalind/mail/pki/ca.pem:/etc/postfix/pki/ca.pem:ro
+      - ${HOME}/.rosalind/mail/pki/clients/postfix-ingress.pem:/etc/postfix/pki/clients/postfix-ingress.pem:ro
+      - ${HOME}/.rosalind/mail/pki/clients/postfix-ingress-key.pem:/etc/postfix/pki/clients/postfix-ingress-key.pem:ro
     networks:
       default:
       mail-edge:

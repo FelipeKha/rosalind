@@ -19,6 +19,7 @@ from rosalind_control_plane.adapters.outbound.stalwart_plan import (
 from rosalind_control_plane.application.ports.mail_persistence import MailPersistence
 from rosalind_control_plane.application.ports.stalwart import (
     StalwartIdentity,
+    StalwartPlan,
     StalwartRelay,
     StalwartTlsMaterial,
 )
@@ -44,7 +45,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _render(tmp_path: Path, postgres_host: str) -> tuple[Path, Path, Path, str]:
+def _render(tmp_path: Path, postgres_host: str) -> tuple[StalwartPlan, str]:
     secrets = FileSecretStore(tmp_path / "secrets")
     environment_id = uuid.uuid4()
     database = f"mail_env_{environment_id.hex}"
@@ -94,12 +95,7 @@ def _render(tmp_path: Path, postgres_host: str) -> tuple[Path, Path, Path, str]:
             host="postfix-egress", port=587, username="relay-abc", password="secret"
         ),
     )
-    mount = tmp_path / "tlsmount"
-    mount.mkdir()
-    (mount / "lmtp.pem").write_bytes(Path(server.certificate_path).read_bytes())
-    (mount / "lmtp-key.pem").write_bytes(Path(server.private_key_path).read_bytes())
-    (mount / "client-ca.pem").write_bytes(Path(ca.ca_certificate_path()).read_bytes())
-    return Path(plan.plan_path), Path(plan.config_path), mount, database
+    return plan, database
 
 
 def _run(*args: str) -> subprocess.CompletedProcess[str]:
@@ -119,7 +115,9 @@ def test_local_domain_route_resolves_to_smarthost(tmp_path: Path) -> None:
     network = f"rosalind-test-{suffix}"
     postgres = f"rosalind-test-pg-{suffix}"
     stalwart = f"rosalind-test-sw-{suffix}"
-    plan_path, config_path, tls_mount, database = _render(tmp_path, postgres)
+    plan, database = _render(tmp_path, postgres)
+    plan_path = Path(plan.plan_path)
+    config_path = Path(plan.config_path)
 
     _run("docker", "network", "create", network)
     try:
@@ -160,6 +158,9 @@ def test_local_domain_route_resolves_to_smarthost(tmp_path: Path) -> None:
         else:
             pytest.fail("PostgreSQL test container did not become ready")
 
+        tls_mounts: list[str] = []
+        for host, config in plan.mounts.items():
+            tls_mounts += ["-v", f"{host}:{config['bind']}:{config['mode']}"]
         _run(
             "docker",
             "run",
@@ -180,8 +181,7 @@ def test_local_domain_route_resolves_to_smarthost(tmp_path: Path) -> None:
             "STALWART_RECOVERY_MODE_PORT=8080",
             "-v",
             f"{config_path}:/etc/stalwart/config.json:ro",
-            "-v",
-            f"{tls_mount}:/etc/stalwart/tls:ro",
+            *tls_mounts,
             STALWART_IMAGE,
         )
         is_ready = False
