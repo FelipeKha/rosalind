@@ -14,8 +14,11 @@ set -eu
 : "${POSTFIX_DB_PASSWORD:?POSTFIX_DB_PASSWORD is required}"
 
 case "$POSTFIX_ROLE" in
-    ingress|egress) ;;
-    *) echo "invalid POSTFIX_ROLE: $POSTFIX_ROLE" >&2; exit 1 ;;
+ingress | egress) ;;
+*)
+	echo "invalid POSTFIX_ROLE: $POSTFIX_ROLE" >&2
+	exit 1
+	;;
 esac
 
 export POSTFIX_INTERNAL_HOST="${POSTFIX_INTERNAL_HOST:-postfix-ingress-internal}"
@@ -29,19 +32,19 @@ VARS='$POSTFIX_HOSTNAME $MAIL_DOMAIN $POSTFIX_DB_HOST $POSTFIX_DB_PORT $POSTFIX_
 
 mkdir -p /etc/postfix/maps
 for template in /etc/postfix/rosalind/maps/*.cf.tmpl; do
-    [ -e "$template" ] || continue
-    target="/etc/postfix/maps/$(basename "$template" .tmpl)"
-    envsubst "$VARS" < "$template" > "$target"
-    chmod 0600 "$target"
+	[ -e "$template" ] || continue
+	target="/etc/postfix/maps/$(basename "$template" .tmpl)"
+	envsubst "$VARS" <"$template" >"$target"
+	chmod 0600 "$target"
 done
 
-envsubst "$VARS" < "/etc/postfix/rosalind/templates/${POSTFIX_ROLE}.main.cf" > /etc/postfix/main.cf
-envsubst "$VARS" < "/etc/postfix/rosalind/templates/${POSTFIX_ROLE}.master.cf" > /etc/postfix/master.cf
+envsubst "$VARS" <"/etc/postfix/rosalind/templates/${POSTFIX_ROLE}.main.cf" >/etc/postfix/main.cf
+envsubst "$VARS" <"/etc/postfix/rosalind/templates/${POSTFIX_ROLE}.master.cf" >/etc/postfix/master.cf
 chmod 0644 /etc/postfix/main.cf /etc/postfix/master.cf
 
 postconf -F '*/*/chroot=n'
 postfix check
 if [ "${POSTFIX_DRY_RUN:-0}" = "1" ]; then
-    exit 0
+	exit 0
 fi
 exec postfix start-fg
