@@ -13,6 +13,9 @@ from rosalind_control_plane.adapters.outbound.persistence.models import (
     EnvironmentServiceCredential,
     SourceCredential,
 )
+from rosalind_control_plane.application.ports.provisioning import (
+    RegisteredSourceCredential,
+)
 
 
 class ControlEnvironmentRegistry:
@@ -110,3 +113,16 @@ class ControlEnvironmentRegistry:
                 row.secret_ref = secret_ref
                 row.status = "active"
             session.commit()
+
+    def get_source_credential(
+        self, environment_id: uuid.UUID, account_id: uuid.UUID
+    ) -> RegisteredSourceCredential | None:
+        with Session(self._engine) as session:
+            row = session.get(SourceCredential, (environment_id, account_id))
+            if row is None:
+                return None
+            return RegisteredSourceCredential(
+                mailbox_address=row.mailbox_address,
+                stalwart_app_password_id=row.stalwart_app_password_id,
+                secret_ref=row.secret_ref,
+            )

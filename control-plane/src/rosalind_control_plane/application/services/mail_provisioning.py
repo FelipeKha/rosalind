@@ -33,6 +33,10 @@ from rosalind_control_plane.application.ports.mail_runtime import (
     RuntimeProvisioner,
     RuntimeSpec,
 )
+from rosalind_control_plane.application.ports.source_credentials import (
+    SourceCredentialProvisioner,
+    SourceCredentialProvisionSpec,
+)
 from rosalind_control_plane.application.ports.stalwart import (
     StalwartConfigurator,
     StalwartIdentity,
@@ -103,6 +107,7 @@ class MailProvisioningService:
         readiness_poll_seconds: float = 1.0,
         oneshot_timeout_seconds: float = 120.0,
         ca_bundle_path: str | None = None,
+        source_credentials: SourceCredentialProvisioner | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -128,6 +133,7 @@ class MailProvisioningService:
         self._readiness_poll = readiness_poll_seconds
         self._oneshot_timeout = oneshot_timeout_seconds
         self._ca_bundle_path = ca_bundle_path
+        self._source_credentials = source_credentials
         self._clock = clock
         self._sleep = sleep
 
@@ -330,6 +336,22 @@ class MailProvisioningService:
         self._runtime.connect_network(handle.runtime_ref, self._edge_network)
         self._wait_ready(handle.runtime_ref)
         self._probe_lmtp(names, labels)
+
+        if self._source_credentials is not None:
+            self._source_credentials.ensure(
+                SourceCredentialProvisionSpec(
+                    environment_id=environment.environment_id,
+                    account_id=environment.account_id,
+                    network_name=names.network,
+                    endpoint=f"http://{names.container}:8080",
+                    admin_username="admin",
+                    admin_password=plan.container_environment[
+                        "STALWART_ADMIN_PASSWORD"
+                    ],
+                    account_name=identity.username,
+                    domain=identity.domain,
+                )
+            )
 
         self._registry.update_details(
             environment.environment_id,

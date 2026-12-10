@@ -38,6 +38,9 @@ from rosalind_control_plane.adapters.outbound.service_credentials import (
 from rosalind_control_plane.adapters.outbound.stalwart_plan import (
     StalwartPlanRenderer,
 )
+from rosalind_control_plane.adapters.outbound.stalwart_source_credentials import (
+    StalwartSourceCredentialProvisioner,
+)
 from rosalind_control_plane.application.services.mail_provisioning import (
     MailProvisioningService,
 )
@@ -68,6 +71,7 @@ def build_mail_provisioning_service(
 ) -> MailProvisioningService:
     config = config or settings
     secrets = FileSecretStore(Path(config.secret_root))
+    runtime = DockerRuntimeProvisioner()
     buckets = S3BucketAdmin(
         endpoint_url=config.mail_s3_admin_endpoint,
         access_key=config.mail_s3_access_key,
@@ -96,10 +100,18 @@ def build_mail_provisioning_service(
         valid_days=config.mail_certificate_valid_days,
         renew_before_days=config.mail_certificate_renew_before_days,
     )
+    source_credentials = StalwartSourceCredentialProvisioner(
+        runtime=runtime,
+        registry=ControlEnvironmentRegistry(config.control_database_url),
+        secrets=secrets,
+        image=config.mail_probe_image,
+        work_root=Path(config.mail_source_credential_work_root),
+        allowed_ips=_allowed_ips(config.mail_source_allowed_ips),
+    )
     return MailProvisioningService(
         registry=ControlMailEnvironmentRegistry(config.control_database_url),
         persistence=persistence,
-        runtime=DockerRuntimeProvisioner(),
+        runtime=runtime,
         configurator=configurator,
         pki=pki,
         relay_credentials=ControlMailRelayCredentials(
@@ -121,4 +133,9 @@ def build_mail_provisioning_service(
         readiness_poll_seconds=config.mail_readiness_poll_seconds,
         oneshot_timeout_seconds=config.mail_oneshot_timeout_seconds,
         ca_bundle_path=config.mail_ca_bundle_path,
+        source_credentials=source_credentials,
     )
+
+
+def _allowed_ips(value: str) -> tuple[str, ...]:
+    return tuple(part.strip() for part in value.split(",") if part.strip())

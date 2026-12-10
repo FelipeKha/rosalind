@@ -80,8 +80,8 @@ _SELECT_SERVICE_CREDENTIAL = text(
 _SELECT_SOURCE_CREDENTIAL = text(
     "SELECT mailbox_address, secret_ref "
     "FROM control.source_credentials "
-    "WHERE environment_id = :environment_id AND account_id = :account_id "
-    "AND status = 'active'"
+    "WHERE account_id = :account_id AND status = 'active' "
+    "ORDER BY created_at DESC LIMIT 1"
 )
 _SELECT_MAIL_ENVIRONMENT = text(
     "SELECT environment_id, status, private_endpoint "
@@ -263,14 +263,17 @@ class ControlEnvironmentRepository:
         )
 
     def resolve_source_credential(
-        self, environment_id: uuid.UUID, account_id: uuid.UUID
+        self, account_id: uuid.UUID
     ) -> SourceCredential | None:
-        """Return the active per-source JMAP credential reference, if any."""
+        """Return the active per-source JMAP credential reference, if any.
+
+        The credential is account-scoped (one mailbox per account); the source
+        worker's data-environment id is not the mail-environment id.
+        """
         with self._engine.connect() as connection:
             row = (
                 connection.execute(
-                    _SELECT_SOURCE_CREDENTIAL,
-                    {"environment_id": environment_id, "account_id": account_id},
+                    _SELECT_SOURCE_CREDENTIAL, {"account_id": account_id}
                 )
                 .mappings()
                 .first()

@@ -80,6 +80,13 @@ class Settings(BaseSettings):
     mail_routing_user: str = "postfix_router"
     mail_routing_password: str = "postfix_router"
     mail_config_root: str = str(Path.home() / ".rosalind" / "mail" / "config")
+    # Host-visible work root for the source-credential one-shot container.
+    mail_source_credential_work_root: str = str(
+        Path.home() / ".rosalind" / "mail" / "credentials"
+    )
+    # Comma-separated CIDRs allowed to use the source app password (normally
+    # the environment's gateway address range).
+    mail_source_allowed_ips: str = ""
     # Internal mail PKI used for mTLS between Postfix ingress and each
     # environment's LMTP listener. Private keys stay under this root.
     mail_pki_root: str = str(Path.home() / ".rosalind" / "mail" / "pki")

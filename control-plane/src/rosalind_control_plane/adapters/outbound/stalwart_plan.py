@@ -37,6 +37,20 @@ _LMTP_LISTENER_NAME = "lmtp"
 _SMARTHOST_ROUTE_NAME = "smarthost"
 _TLS_MOUNT_DIR = "/etc/stalwart/tls"
 
+#: Read-only app password the source-integration worker uses to sync a mailbox.
+SOURCE_CREDENTIAL_DESCRIPTION = "rosalind-source-integration"
+SOURCE_CREDENTIAL_PERMISSIONS: tuple[str, ...] = (
+    "authenticate",
+    "jmapEmailGet",
+    "jmapEmailChanges",
+    "jmapEmailQuery",
+    "jmapEmailQueryChanges",
+    "jmapMailboxGet",
+    "jmapMailboxChanges",
+    "jmapMailboxQuery",
+    "jmapBlobGet",
+)
+
 
 class StalwartPlanRenderer:
     def __init__(

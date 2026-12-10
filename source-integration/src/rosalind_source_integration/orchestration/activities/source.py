@@ -85,13 +85,11 @@ def _assert_owned(account_id: uuid.UUID, environment_id: uuid.UUID) -> None:
     repository.resolve_for_account(account_id, requested_environment_id=environment_id)
 
 
-def _source_credential(
-    environment_id: uuid.UUID, account_id: uuid.UUID
-) -> SourceCredential | None:
+def _source_credential(account_id: uuid.UUID) -> SourceCredential | None:
     repository = ControlEnvironmentRepository(
         control_database_url=settings.control_database_url
     )
-    return repository.resolve_source_credential(environment_id, account_id)
+    return repository.resolve_source_credential(account_id)
 
 
 def _connector(source_account: SourceAccount | None = None) -> JmapClient:
@@ -158,7 +156,7 @@ def ensure_source_account(
     factory = create_session_factory(environment.database_url)
 
     if settings.jmap_credential_mode == "source_account":
-        credential = _source_credential(request.environment_id, request.account_id)
+        credential = _source_credential(request.account_id)
         if credential is None:
             raise EnvironmentNotFoundError(
                 "no source credential is provisioned for this account"

@@ -68,6 +68,20 @@ Use **Option 1**, with an internal gateway route:
    client (`rosalind-source-worker`) only for Rosalind/control-plane calls. It
    never receives or stores a user access token.
 
+## Implementation note (Stalwart v1.2.2)
+
+Validated against the pinned image:
+
+- Secondary credentials cannot be set through the `Account` object in a plan
+  (`Secondary credentials cannot be set directly`).
+- The CLI cannot target another account's app passwords, but the raw JMAP
+  `x:AppPassword/set` and `x:AppPassword/get` methods accept an `accountId`
+  argument and work with the recovery admin (impersonation).
+- The app-password `secret` is returned **only in the create response**;
+  subsequent `get` calls mask it. The control plane therefore creates the
+  credential once (idempotently, keyed by description), stores the secret in the
+  secret store, and never re-reads it.
+
 ## Consequences
 
 - Source integration resolves the source account's endpoint and secret

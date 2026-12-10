@@ -255,11 +255,11 @@ def test_source_credential_resolution(control_url: str) -> None:
     engine.dispose()
 
     environments = ControlEnvironmentRepository(control_database_url=control_url)
-    credential = environments.resolve_source_credential(environment_id, account_id)
+    credential = environments.resolve_source_credential(account_id)
     assert credential is not None
     assert credential.mailbox_address == "alice@rosalind.test"
     assert credential.secret_ref == "source/env/alice"
-    assert environments.resolve_source_credential(environment_id, uuid.uuid4()) is None
+    assert environments.resolve_source_credential(uuid.uuid4()) is None
 
 
 def test_active_database_rechecks_status(control_url: str) -> None:

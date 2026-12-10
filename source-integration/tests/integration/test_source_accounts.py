@@ -130,7 +130,7 @@ def test_ensure_source_account_uses_provisioned_credential(
         monkeypatch.setattr(
             activities,
             "_source_credential",
-            lambda env, acct: SourceCredential(
+            lambda acct: SourceCredential(
                 mailbox_address="alice@rosalind.test",
                 secret_ref="source/env/alice",
             ),
@@ -185,7 +185,7 @@ def test_ensure_source_account_fails_without_credential(
                 secret_namespace="rosalind/env/test",
             ),
         )
-        monkeypatch.setattr(activities, "_source_credential", lambda env, acct: None)
+        monkeypatch.setattr(activities, "_source_credential", lambda acct: None)
 
         with pytest.raises(ApplicationError) as captured:
             activities.ensure_source_account(

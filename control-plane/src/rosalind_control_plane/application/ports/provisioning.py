@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Protocol
 
 
@@ -76,3 +77,26 @@ class EnvironmentRegistry(Protocol):
 class MigrationApplier(Protocol):
     def apply(self, environment_id: uuid.UUID) -> None:
         """Apply every required schema migration; raise on failure."""
+
+
+@dataclass(frozen=True, slots=True)
+class RegisteredSourceCredential:
+    mailbox_address: str
+    stalwart_app_password_id: str | None
+    secret_ref: str
+
+
+class SourceCredentialRegistry(Protocol):
+    def register_source_credential(
+        self,
+        *,
+        environment_id: uuid.UUID,
+        account_id: uuid.UUID,
+        mailbox_address: str,
+        stalwart_app_password_id: str | None,
+        secret_ref: str,
+    ) -> None: ...
+
+    def get_source_credential(
+        self, environment_id: uuid.UUID, account_id: uuid.UUID
+    ) -> RegisteredSourceCredential | None: ...
