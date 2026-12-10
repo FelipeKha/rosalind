@@ -1,6 +1,6 @@
 # ADR-005: JMAP credential model for source-integration workers
 
-- **Status:** Proposed — blocking for production source sync
+- **Status:** Accepted
 - **Date:** 2026-12-10
 - **Scope:** Source integration worker authentication to Stalwart via JMAP
 
@@ -47,15 +47,38 @@ long-lived user token would be impersonation.
 
 ## Decision
 
-Pending. Option 1 is the working recommendation. Until this is resolved, source
-integration uses configured development credentials and is not production-ready
-for multi-tenant mailbox access.
+Use **Option 1**, with an internal gateway route:
+
+1. **Per-source-account Stalwart app password.** At provisioning the control
+   plane creates a Stalwart `AppPassword` for the mailbox with
+   `permissions = Replace` limited to read-only JMAP mail operations
+   (`authenticate`, `jmapEmail*`, `jmapMailbox*`, `jmapBlobGet`) and
+   `allowedIps` restricted to the environment's gateway address. The server-set
+   secret is stored in the secret store at
+   `source/{environment_id}/{account_id}`; only the opaque reference is stored in
+   `source.source_accounts.credential_secret_ref` and the control registry.
+2. **Internal mTLS JMAP route.** `jmap-gateway` exposes an internal-only
+   listener (not published through Caddy) that requires a source-integration
+   client certificate. It accepts HTTP Basic only (password must be an `app_`
+   app password), resolves `mailbox → account → ready mail environment` from the
+   control registry, and forwards to Stalwart. Stalwart validates the app
+   password and enforces the read-only permissions. User bearer tokens are
+   rejected on this route.
+3. **Worker identity is separate.** The source worker uses its Keycloak service
+   client (`rosalind-source-worker`) only for Rosalind/control-plane calls. It
+   never receives or stores a user access token.
 
 ## Consequences
 
-- The source-account record already carries `endpoint_reference` and
-  `credential_secret_ref`; the remaining work is credential issuance, rotation,
-  and a resolver that loads it only inside source-integration activities.
-- Credential rotation must invalidate cached JMAP clients.
-- The user-facing gateway remains for interactive clients and is not a worker
-  data path.
+- Source integration resolves the source account's endpoint and secret
+  reference at activity time and builds a per-source JMAP client. Cached clients
+  are keyed by secret version so rotation invalidates them.
+- Credential lifecycle (create/rotate/revoke) is owned by the control plane
+  alongside mail provisioning; compute workers only read the secret reference.
+- The `allowedIps` value tracks the gateway (the network peer Stalwart sees),
+  not the worker.
+- Read-only enforcement depends on the pinned Stalwart version supporting
+  app-password permission scoping; verify against `stalwartlabs/stalwart:v1.2.2`
+  before rollout (if absent, upgrade Stalwart rather than weaken the model).
+- The public user-facing gateway route is unchanged and remains the interactive
+  client path.

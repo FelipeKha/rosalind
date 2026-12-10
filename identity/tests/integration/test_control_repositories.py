@@ -57,6 +57,19 @@ CREATE TABLE control.environment_service_credentials (
     rotated_at TIMESTAMPTZ,
     PRIMARY KEY (environment_id, service)
 );
+CREATE TABLE control.source_credentials (
+    environment_id UUID NOT NULL
+        REFERENCES control.environments(environment_id) ON DELETE CASCADE,
+    account_id UUID NOT NULL,
+    mailbox_address TEXT NOT NULL,
+    stalwart_app_password_id TEXT,
+    secret_ref TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    rotated_at TIMESTAMPTZ,
+    revoked_at TIMESTAMPTZ,
+    PRIMARY KEY (environment_id, account_id)
+);
 """
 
 
@@ -222,6 +235,31 @@ def test_service_credential_resolution(control_url: str) -> None:
     assert credential.role_name == "r_env_indexing"
     assert credential.secret_ref == "env/x/indexing"
     assert environments.resolve_service_credential(environment_id, "source") is None
+
+
+def test_source_credential_resolution(control_url: str) -> None:
+    environment_id = uuid.uuid4()
+    account_id = uuid.uuid4()
+    _insert_environment(control_url, environment_id, account_id=account_id)
+    engine = create_engine(control_url)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO control.source_credentials "
+                "(environment_id, account_id, mailbox_address, secret_ref, status) "
+                "VALUES (:env, :account, 'alice@rosalind.test', "
+                "'source/env/alice', 'active')"
+            ),
+            {"env": environment_id, "account": account_id},
+        )
+    engine.dispose()
+
+    environments = ControlEnvironmentRepository(control_database_url=control_url)
+    credential = environments.resolve_source_credential(environment_id, account_id)
+    assert credential is not None
+    assert credential.mailbox_address == "alice@rosalind.test"
+    assert credential.secret_ref == "source/env/alice"
+    assert environments.resolve_source_credential(environment_id, uuid.uuid4()) is None
 
 
 def test_active_database_rechecks_status(control_url: str) -> None:

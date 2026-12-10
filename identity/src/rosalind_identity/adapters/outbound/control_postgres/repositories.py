@@ -28,6 +28,7 @@ from rosalind_identity.domain.models import (
     ResolvedEnvironment,
     ResolvedMailEnvironment,
     ServiceCredential,
+    SourceCredential,
 )
 
 __all__ = [
@@ -40,6 +41,11 @@ _SELECT_ACCOUNT = text(
     "SELECT a.account_id, a.status FROM control.accounts a "
     "JOIN control.principals p ON p.account_id = a.account_id "
     "WHERE p.issuer = :issuer AND p.subject = :subject"
+)
+_SELECT_ACCOUNT_BY_MAIL = text(
+    "SELECT a.account_id, a.status FROM control.accounts a "
+    "JOIN control.principals p ON p.account_id = a.account_id "
+    "WHERE p.mail_address = :mail_address"
 )
 _INSERT_ACCOUNT = text(
     "INSERT INTO control.accounts (account_id, status, created_at) "
@@ -70,6 +76,12 @@ _SELECT_SERVICE_CREDENTIAL = text(
     "SELECT role_name, secret_ref "
     "FROM control.environment_service_credentials "
     "WHERE environment_id = :environment_id AND service = :service"
+)
+_SELECT_SOURCE_CREDENTIAL = text(
+    "SELECT mailbox_address, secret_ref "
+    "FROM control.source_credentials "
+    "WHERE environment_id = :environment_id AND account_id = :account_id "
+    "AND status = 'active'"
 )
 _SELECT_MAIL_ENVIRONMENT = text(
     "SELECT environment_id, status, private_endpoint "
@@ -154,6 +166,22 @@ class ControlAccountRepository:
                 },
             )
 
+    def resolve_by_mail_address(self, mail_address: str) -> Account | None:
+        """Return the account whose provisioned mailbox matches, if any.
+
+        Mailbox addresses are provisioning metadata, not identity: this is used
+        only to route a trusted server-side connector request, never to merge or
+        identify accounts.
+        """
+        normalized = mail_address.strip().lower()
+        with self._engine.connect() as connection:
+            row = connection.execute(
+                _SELECT_ACCOUNT_BY_MAIL, {"mail_address": normalized}
+            ).first()
+        if row is None:
+            return None
+        return Account(account_id=row[0], status=_account_status(row[1]))
+
     def get(self, issuer: str, subject: str) -> Account | None:
         with self._engine.connect() as connection:
             row = connection.execute(
@@ -231,6 +259,26 @@ class ControlEnvironmentRepository:
             return None
         return ServiceCredential(
             role_name=str(row["role_name"]),
+            secret_ref=str(row["secret_ref"]),
+        )
+
+    def resolve_source_credential(
+        self, environment_id: uuid.UUID, account_id: uuid.UUID
+    ) -> SourceCredential | None:
+        """Return the active per-source JMAP credential reference, if any."""
+        with self._engine.connect() as connection:
+            row = (
+                connection.execute(
+                    _SELECT_SOURCE_CREDENTIAL,
+                    {"environment_id": environment_id, "account_id": account_id},
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            return None
+        return SourceCredential(
+            mailbox_address=str(row["mailbox_address"]),
             secret_ref=str(row["secret_ref"]),
         )
 

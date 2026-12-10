@@ -189,6 +189,47 @@ class EnvironmentServiceCredential(Base):
     )
 
 
+class SourceCredential(Base):
+    """A per-source-account JMAP app-password reference.
+
+    The plaintext app password is held in the secret store; this row records the
+    mailbox, the Stalwart app-password id (for rotation/revocation), and the
+    opaque secret reference. Runtime workers resolve it by reference only.
+    """
+
+    __tablename__ = "source_credentials"
+    __table_args__ = (
+        _in_check(
+            "status",
+            ("active", "rotating", "revoked"),
+            "ck_source_credentials_status",
+        ),
+        {"schema": SCHEMA},
+    )
+
+    environment_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey(f"{SCHEMA}.environments.environment_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    account_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    mailbox_address: Mapped[str] = mapped_column(Text, nullable=False)
+    stalwart_app_password_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    secret_ref: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="active", server_default="active"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    rotated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 class MigrationRelease(Base):
     __tablename__ = "migration_releases"
     __table_args__ = (

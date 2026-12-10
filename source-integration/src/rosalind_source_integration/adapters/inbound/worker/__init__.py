@@ -10,6 +10,7 @@ from temporalio.worker import Worker
 
 from rosalind_source_integration.config import settings
 from rosalind_source_integration.logging import configure_logging
+from rosalind_source_integration.observability import configure_metrics
 from rosalind_source_integration.orchestration.activities import (
     capture_pending,
     dispatch_outbox,
@@ -56,6 +57,11 @@ async def run_worker() -> None:
 
 def main() -> None:
     configure_logging(settings.log_level, settings.log_format)
+    configure_metrics(
+        enabled=settings.metrics_enabled,
+        port=settings.metrics_port if settings.metrics_enabled else None,
+        namespace="rosalind_source_integration",
+    )
     asyncio.run(run_worker())
 
 

@@ -517,6 +517,12 @@ sequenceDiagram
   client-supplied environment id.
 - Stalwart independently authenticates the user; routing is not authorization.
 - Bulwark holds no per-user server list and never sees private endpoints.
+- A separate **internal, mTLS-only listener** serves server-side source
+  integration. It requires a workload client certificate, accepts HTTP Basic
+  **app passwords only**, resolves `mailbox → account → ready environment` from
+  the control registry, and rejects user bearer tokens. Stalwart validates the
+  app password and enforces its read-only permissions. See
+  [`ADR-005`](docs/adrs/ADR-005-jmap-worker-credential-model.md).
 
 ### 7.2 Onboarding
 

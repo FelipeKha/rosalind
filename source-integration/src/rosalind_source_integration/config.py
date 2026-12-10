@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_format: str = "console"
 
+    # Operational metrics (counts only; never content or identifiers).
+    metrics_enabled: bool = False
+    metrics_port: int = 9101
+
     # Stalwart JMAP connection. Required when the JMAP connector is used.
     # Point this at a provisioned mail environment (or a dev fixture); there is
     # no default local stack after the static email-server retirement.
@@ -39,6 +43,11 @@ class Settings(BaseSettings):
     # Stalwart builds session URLs from its configured public hostname. Point
     # them at the reachable connector base URL (path/query preserved).
     jmap_rewrite_session_urls: bool = True
+    # ``static`` uses the development credential above. ``source_account``
+    # resolves a per-source Stalwart app password reference and the internal
+    # mTLS gateway URL (production).
+    jmap_credential_mode: str = "static"
+    internal_jmap_url: str = ""
 
     # Temporal orchestrator.
     temporal_address: str = "127.0.0.1:7233"

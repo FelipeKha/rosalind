@@ -13,6 +13,7 @@ dependencies = [
 
 [project.scripts]
 rosalind-jmap-gateway = "rosalind_jmap_gateway.adapters.inbound.http.__main__:main"
+rosalind-jmap-gateway-internal = "rosalind_jmap_gateway.internal:main"
 
 [build-system]
 requires = ["uv_build>=0.12.12,<0.13.0"]

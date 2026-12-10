@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from rosalind_contracts import EventType
+from rosalind_identity import SourceCredential
 from rosalind_identity.adapters.outbound.control_postgres import (
     ControlEnvironmentRepository,
 )
@@ -21,12 +22,14 @@ from temporalio import activity
 
 from rosalind_source_integration.adapters.outbound.environments import (
     ControlEnvironmentResolver,
+    EnvironmentNotFoundError,
 )
 from rosalind_source_integration.adapters.outbound.jmap import JmapClient
 from rosalind_source_integration.adapters.outbound.object_storage import (
     S3ObjectStorage,
 )
 from rosalind_source_integration.adapters.outbound.persistence import (
+    SourceAccount,
     SourceUnitOfWork,
     create_session_factory,
 )
@@ -55,6 +58,7 @@ from rosalind_source_integration.orchestration.contracts import (
     IncrementalSyncInput,
     InitialSyncInput,
 )
+from rosalind_source_integration.orchestration.retry import classify_activity_errors
 
 _SOURCE_TYPE = "stalwart_jmap"
 
@@ -81,11 +85,33 @@ def _assert_owned(account_id: uuid.UUID, environment_id: uuid.UUID) -> None:
     repository.resolve_for_account(account_id, requested_environment_id=environment_id)
 
 
-def _connector() -> JmapClient:
+def _source_credential(
+    environment_id: uuid.UUID, account_id: uuid.UUID
+) -> SourceCredential | None:
+    repository = ControlEnvironmentRepository(
+        control_database_url=settings.control_database_url
+    )
+    return repository.resolve_source_credential(environment_id, account_id)
+
+
+def _connector(source_account: SourceAccount | None = None) -> JmapClient:
+    if settings.jmap_credential_mode == "source_account":
+        if source_account is None or not source_account.provider_account_id:
+            raise EnvironmentNotFoundError("source account is not resolved")
+        secret = FileSecretProvider(Path(settings.secret_root)).get_secret(
+            source_account.credential_secret_ref
+        )
+        base_url = source_account.endpoint_reference or settings.internal_jmap_url
+        username = source_account.provider_account_id
+        password = secret
+    else:
+        base_url = settings.jmap_base_url
+        username = settings.jmap_username
+        password = settings.jmap_password
     return JmapClient(
-        base_url=settings.jmap_base_url,
-        username=settings.jmap_username,
-        password=settings.jmap_password,
+        base_url=base_url,
+        username=username,
+        password=password,
         timeout_seconds=settings.jmap_timeout_seconds,
         verify_tls=settings.jmap_verify_tls,
         query_page_size=settings.jmap_query_page_size,
@@ -93,6 +119,17 @@ def _connector() -> JmapClient:
         max_message_bytes=settings.jmap_max_message_bytes,
         rewrite_session_urls=settings.jmap_rewrite_session_urls,
     )
+
+
+def _load_source_account(
+    unit: SourceUnitOfWork, source_account_id: uuid.UUID
+) -> SourceAccount | None:
+    if settings.jmap_credential_mode != "source_account":
+        return None
+    account = unit.accounts.get(source_account_id)
+    if account is None:
+        raise EnvironmentNotFoundError(f"source account {source_account_id} not found")
+    return account
 
 
 def _storage() -> S3ObjectStorage:
@@ -106,6 +143,7 @@ def _storage() -> S3ObjectStorage:
 
 
 @activity.defn
+@classify_activity_errors
 def ensure_source_account(
     request: EnsureSourceAccountInput,
 ) -> EnsureSourceAccountResult:
@@ -118,7 +156,21 @@ def ensure_source_account(
     _assert_owned(request.account_id, request.environment_id)
     environment = _resolve(request.environment_id)
     factory = create_session_factory(environment.database_url)
-    provider_account_id = str(request.account_id)
+
+    if settings.jmap_credential_mode == "source_account":
+        credential = _source_credential(request.environment_id, request.account_id)
+        if credential is None:
+            raise EnvironmentNotFoundError(
+                "no source credential is provisioned for this account"
+            )
+        provider_account_id = credential.mailbox_address
+        endpoint_reference = settings.internal_jmap_url
+        credential_secret_ref = credential.secret_ref
+    else:
+        provider_account_id = str(request.account_id)
+        endpoint_reference = settings.jmap_base_url
+        credential_secret_ref = f"source/{request.environment_id}/{provider_account_id}"
+
     with SourceUnitOfWork(factory) as unit:
         existing = unit.accounts.get_by_provider(
             environment_id=request.environment_id,
@@ -131,10 +183,8 @@ def ensure_source_account(
             environment_id=request.environment_id,
             source_type=_SOURCE_TYPE,
             account_name=provider_account_id,
-            endpoint_reference=settings.jmap_base_url,
-            credential_secret_ref=(
-                f"source/{request.environment_id}/{provider_account_id}"
-            ),
+            endpoint_reference=endpoint_reference,
+            credential_secret_ref=credential_secret_ref,
             provider_account_id=provider_account_id,
         )
         unit.commit()
@@ -142,12 +192,14 @@ def ensure_source_account(
 
 
 @activity.defn
+@classify_activity_errors
 async def sync_initial(request: InitialSyncInput) -> SyncOutcome:
     _assert_owned(request.account_id, request.environment_id)
     environment = _resolve(request.environment_id)
     factory = create_session_factory(environment.database_url)
-    async with _connector() as connector:
-        with SourceUnitOfWork(factory) as unit:
+    with SourceUnitOfWork(factory) as unit:
+        connector = _connector(_load_source_account(unit, request.source_account_id))
+        async with connector:
             return await EmailSyncService(
                 page_limit=settings.jmap_query_page_size
             ).initial_sync(
@@ -159,12 +211,14 @@ async def sync_initial(request: InitialSyncInput) -> SyncOutcome:
 
 
 @activity.defn
+@classify_activity_errors
 async def sync_incremental(request: IncrementalSyncInput) -> SyncOutcome:
     _assert_owned(request.account_id, request.environment_id)
     environment = _resolve(request.environment_id)
     factory = create_session_factory(environment.database_url)
-    async with _connector() as connector:
-        with SourceUnitOfWork(factory) as unit:
+    with SourceUnitOfWork(factory) as unit:
+        connector = _connector(_load_source_account(unit, request.source_account_id))
+        async with connector:
             return await EmailSyncService().sync_email_changes(
                 unit,
                 connector,
@@ -174,6 +228,7 @@ async def sync_incremental(request: IncrementalSyncInput) -> SyncOutcome:
 
 
 @activity.defn
+@classify_activity_errors
 async def capture_pending(request: CapturePendingInput) -> CaptureBatchOutcome:
     _assert_owned(request.account_id, request.environment_id)
     environment = _resolve(request.environment_id)
@@ -181,8 +236,9 @@ async def capture_pending(request: CapturePendingInput) -> CaptureBatchOutcome:
     capture = RawMessageCapture(
         _storage(), max_message_bytes=settings.jmap_max_message_bytes
     )
-    async with _connector() as connector:
-        with SourceUnitOfWork(factory) as unit:
+    with SourceUnitOfWork(factory) as unit:
+        connector = _connector(_load_source_account(unit, request.source_account_id))
+        async with connector:
             return await capture.capture_pending(
                 environment=environment,
                 connector=connector,
@@ -204,6 +260,7 @@ def _content_workflow_id(event: Mapping[str, object], workflow_type: str) -> str
 
 
 @activity.defn
+@classify_activity_errors
 async def dispatch_outbox(request: DispatchOutboxInput) -> int:
     _assert_owned(request.account_id, request.environment_id)
     environment = _resolve(request.environment_id)

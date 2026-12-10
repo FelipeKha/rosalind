@@ -45,6 +45,7 @@ from rosalind_indexing.orchestration.contracts import (
     ReindexCandidate,
     ReindexCandidateBatch,
 )
+from rosalind_indexing.orchestration.retry import classify_activity_errors
 from rosalind_indexing.persistence import (
     IndexingUnitOfWork,
     create_session_factory,
@@ -161,16 +162,19 @@ def _run_index(request: IndexContentInput, *, activate: bool) -> IndexContentOut
 
 
 @activity.defn
+@classify_activity_errors
 def index_content(request: IndexContentInput) -> IndexContentOutcome:
     return _run_index(request, activate=True)
 
 
 @activity.defn
+@classify_activity_errors
 def reindex_content(request: IndexContentInput) -> IndexContentOutcome:
     return _run_index(request, activate=False)
 
 
 @activity.defn
+@classify_activity_errors
 def list_reindex_candidates(
     request: ListReindexCandidatesInput,
 ) -> ReindexCandidateBatch:
@@ -202,6 +206,7 @@ def list_reindex_candidates(
 
 
 @activity.defn
+@classify_activity_errors
 def activate_profiles(request: ActivateProfilesInput) -> ActivateProfilesOutcome:
     environment = _resolve(request.environment_id)
     factory = create_session_factory(environment.database_url)
@@ -224,6 +229,7 @@ def activate_profiles(request: ActivateProfilesInput) -> ActivateProfilesOutcome
 
 
 @activity.defn
+@classify_activity_errors
 def reconcile_environment(request: ReconcileInput) -> ReconcileOutcome:
     environment = _resolve(request.environment_id)
     factory = create_session_factory(environment.database_url)
@@ -254,6 +260,7 @@ def reconcile_environment(request: ReconcileInput) -> ReconcileOutcome:
 
 
 @activity.defn
+@classify_activity_errors
 def delete_indexed_resource(
     request: DeleteIndexedResourceInput,
 ) -> DeleteIndexedResourceOutcome:
@@ -285,6 +292,7 @@ def delete_indexed_resource(
 
 
 @activity.defn
+@classify_activity_errors
 async def dispatch_indexing_outbox(request: DispatchOutboxInput) -> int:
     environment = _resolve(request.environment_id)
     factory = create_session_factory(environment.database_url)

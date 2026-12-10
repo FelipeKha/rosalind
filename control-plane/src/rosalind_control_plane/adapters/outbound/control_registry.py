@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from rosalind_control_plane.adapters.outbound.persistence.models import (
     Environment,
     EnvironmentServiceCredential,
+    SourceCredential,
 )
 
 
@@ -80,4 +81,32 @@ class ControlEnvironmentRegistry:
             else:
                 row.role_name = role_name
                 row.secret_ref = secret_ref
+            session.commit()
+
+    def register_source_credential(
+        self,
+        *,
+        environment_id: uuid.UUID,
+        account_id: uuid.UUID,
+        mailbox_address: str,
+        stalwart_app_password_id: str | None,
+        secret_ref: str,
+    ) -> None:
+        with Session(self._engine) as session:
+            row = session.get(SourceCredential, (environment_id, account_id))
+            if row is None:
+                row = SourceCredential(
+                    environment_id=environment_id,
+                    account_id=account_id,
+                    mailbox_address=mailbox_address,
+                    stalwart_app_password_id=stalwart_app_password_id,
+                    secret_ref=secret_ref,
+                    status="active",
+                )
+                session.add(row)
+            else:
+                row.mailbox_address = mailbox_address
+                row.stalwart_app_password_id = stalwart_app_password_id
+                row.secret_ref = secret_ref
+                row.status = "active"
             session.commit()

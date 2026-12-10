@@ -17,6 +17,7 @@ __all__ = [
     "ResolvedEnvironment",
     "ResolvedMailEnvironment",
     "ServiceCredential",
+    "SourceCredential",
     "VerifiedToken",
 ]
 
@@ -69,6 +70,18 @@ class ServiceCredential:
     """
 
     role_name: str
+    secret_ref: str
+
+
+@dataclass(frozen=True, slots=True)
+class SourceCredential:
+    """A per-source-account JMAP credential reference.
+
+    ``mailbox_address`` is the Stalwart account name used for HTTP Basic;
+    ``secret_ref`` points at the app password in the secret store.
+    """
+
+    mailbox_address: str
     secret_ref: str
 
 

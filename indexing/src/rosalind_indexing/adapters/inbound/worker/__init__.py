@@ -15,6 +15,7 @@ from temporalio.worker import Worker
 
 from rosalind_indexing.config import settings
 from rosalind_indexing.logging import configure_logging
+from rosalind_indexing.observability import configure_metrics
 from rosalind_indexing.orchestration.activities import (
     activate_profiles,
     delete_indexed_resource,
@@ -80,6 +81,11 @@ async def run_worker() -> None:
 
 def main() -> None:
     configure_logging(settings.log_level, settings.log_format)
+    configure_metrics(
+        enabled=settings.metrics_enabled,
+        port=settings.metrics_port if settings.metrics_enabled else None,
+        namespace="rosalind_indexing",
+    )
     asyncio.run(run_worker())
 
 

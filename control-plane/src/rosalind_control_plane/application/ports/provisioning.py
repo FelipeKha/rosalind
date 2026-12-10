@@ -62,6 +62,16 @@ class EnvironmentRegistry(Protocol):
         secret_ref: str,
     ) -> None: ...
 
+    def register_source_credential(
+        self,
+        *,
+        environment_id: uuid.UUID,
+        account_id: uuid.UUID,
+        mailbox_address: str,
+        stalwart_app_password_id: str | None,
+        secret_ref: str,
+    ) -> None: ...
+
 
 class MigrationApplier(Protocol):
     def apply(self, environment_id: uuid.UUID) -> None:

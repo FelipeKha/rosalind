@@ -43,6 +43,13 @@ class AccountRepository(Protocol):
     def get(self, issuer: str, subject: str) -> Account | None:
         """Return the account for a validated identity without provisioning."""
 
+    def resolve_by_mail_address(self, mail_address: str) -> Account | None:
+        """Return the account with this provisioned mailbox, if any.
+
+        Used only to route a trusted server-side connector request; never for
+        account identification or merging.
+        """
+
 
 class EnvironmentRepository(Protocol):
     def resolve_for_account(

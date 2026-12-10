@@ -26,6 +26,7 @@ from rosalind_contracts import (
 from rosalind_source_integration.application.ports.publisher import EventPublisher
 from rosalind_source_integration.application.ports.unit_of_work import UnitOfWork
 from rosalind_source_integration.domain import OutboxEvent
+from rosalind_source_integration.observability import Metrics, get_metrics
 
 _MAX_ERROR_CHARS = 500
 
@@ -40,6 +41,7 @@ class OutboxRelay:
         retry_max_seconds: float = 3600.0,
         lease_seconds: float = 120.0,
         worker_id: str | None = None,
+        metrics: Metrics | None = None,
     ) -> None:
         self._publisher = publisher
         self._max_attempts = max(1, max_attempts)
@@ -49,6 +51,7 @@ class OutboxRelay:
         self._worker_id = worker_id or (
             f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
         )
+        self._metrics = metrics or get_metrics()
 
     async def relay(self, uow: UnitOfWork, *, limit: int = 100) -> int:
         published = 0
@@ -57,6 +60,7 @@ class OutboxRelay:
             limit=limit,
             lease_seconds=self._lease_seconds,
         )
+        self._metrics.outbox_claimed(len(events))
         for event in events:
             try:
                 envelope = encode_event(self._build_envelope(event))
@@ -66,6 +70,7 @@ class OutboxRelay:
                     error_code="invalid_event",
                     error=_safe_error(exc),
                 )
+                self._metrics.outbox_quarantined("invalid_event")
                 continue
             try:
                 await self._publisher.publish(envelope)
@@ -73,6 +78,7 @@ class OutboxRelay:
                 self._record_failure(uow, event, exc)
                 continue
             uow.outbox.mark_published(event.id)
+            self._metrics.outbox_published(1)
             published += 1
         uow.commit()
         return published
@@ -87,6 +93,7 @@ class OutboxRelay:
                 error_code="max_attempts",
                 error=_safe_error(exc),
             )
+            self._metrics.outbox_quarantined("max_attempts")
             return
         uow.outbox.release(
             event.id,
@@ -94,6 +101,7 @@ class OutboxRelay:
             error=_safe_error(exc),
             retry_at=datetime.now(UTC) + self._backoff(attempt),
         )
+        self._metrics.outbox_failed(1)
 
     def _backoff(self, attempt: int) -> timedelta:
         delay = self._retry_base_seconds * (2 ** max(0, attempt - 1))

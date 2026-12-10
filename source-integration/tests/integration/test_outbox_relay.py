@@ -47,6 +47,26 @@ class FailAlwaysPublisher:
         raise RuntimeError("permanent outage")
 
 
+class RecordingMetrics:
+    def __init__(self) -> None:
+        self.claimed: list[int] = []
+        self.published: list[int] = []
+        self.failed: list[int] = []
+        self.quarantined: list[str] = []
+
+    def outbox_claimed(self, count: int) -> None:
+        self.claimed.append(count)
+
+    def outbox_published(self, count: int) -> None:
+        self.published.append(count)
+
+    def outbox_failed(self, count: int) -> None:
+        self.failed.append(count)
+
+    def outbox_quarantined(self, reason: str) -> None:
+        self.quarantined.append(reason)
+
+
 def _docker_available() -> bool:
     if shutil.which("docker") is None:
         return False
@@ -143,10 +163,13 @@ async def test_relay_publishes_envelope_and_marks_delivered() -> None:
         _enqueue(factory, environment_id)
 
         publisher = CollectingPublisher()
-        relay = OutboxRelay(publisher)
+        metrics = RecordingMetrics()
+        relay = OutboxRelay(publisher, metrics=metrics)
         with SourceUnitOfWork(factory) as unit:
             published = await relay.relay(unit)
         assert published == 1
+        assert metrics.claimed == [1]
+        assert metrics.published == [1]
         assert len(publisher.events) == 1
         event = publisher.events[0]
         assert event["event_type"] == "source.email.raw_captured"
@@ -201,10 +224,12 @@ async def test_relay_quarantines_after_max_attempts() -> None:
         factory = create_session_factory(url)
         _enqueue(factory, uuid.uuid4())
 
+        metrics = RecordingMetrics()
         relay = OutboxRelay(
             FailAlwaysPublisher(),
             max_attempts=1,
             retry_base_seconds=0.0,
+            metrics=metrics,
         )
         with SourceUnitOfWork(factory) as unit:
             assert await relay.relay(unit) == 0
@@ -213,6 +238,7 @@ async def test_relay_quarantines_after_max_attempts() -> None:
         assert state["published_at"] is None
         assert state["terminal_at"] is not None
         assert state["last_error_code"] == "max_attempts"
+        assert metrics.quarantined == ["max_attempts"]
 
         with SourceUnitOfWork(factory) as unit:
             assert await relay.relay(unit) == 0

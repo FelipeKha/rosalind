@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_format: str = "console"
 
+    metrics_enabled: bool = False
+    metrics_port: int = 9102
+
     # Per-user data environments.
     database_admin_url: str = (
         "postgresql+psycopg://rosalind:rosalind@localhost:5432/postgres"

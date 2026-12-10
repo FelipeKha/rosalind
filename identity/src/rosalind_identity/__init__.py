@@ -23,6 +23,7 @@ from rosalind_identity.domain.models import (
     ResolvedEnvironment,
     ResolvedMailEnvironment,
     ServiceCredential,
+    SourceCredential,
     VerifiedToken,
 )
 
@@ -42,5 +43,6 @@ __all__ = [
     "ResolvedEnvironment",
     "ResolvedMailEnvironment",
     "ServiceCredential",
+    "SourceCredential",
     "VerifiedToken",
 ]

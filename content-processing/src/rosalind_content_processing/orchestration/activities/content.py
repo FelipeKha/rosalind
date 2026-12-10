@@ -55,6 +55,9 @@ from rosalind_content_processing.orchestration.contracts import (
     ProcessEmailInput,
     PurgeEmailInput,
 )
+from rosalind_content_processing.orchestration.retry import (
+    classify_activity_errors,
+)
 
 logger = logging.getLogger("rosalind.content_processing.processor")
 
@@ -119,6 +122,7 @@ def _service() -> ProcessEmailService:
 
 
 @activity.defn
+@classify_activity_errors
 def process_email_content(request: ProcessEmailInput) -> ProcessActivityOutcome:
     environment = _resolve(request.environment_id)
     factory = create_session_factory(environment.database_url)
@@ -149,6 +153,7 @@ def process_email_content(request: ProcessEmailInput) -> ProcessActivityOutcome:
 
 
 @activity.defn
+@classify_activity_errors
 def purge_email_content(request: PurgeEmailInput) -> None:
     environment = _resolve(request.environment_id)
     factory = create_session_factory(environment.database_url)
@@ -174,6 +179,7 @@ def _index_workflow_id(event: Mapping[str, object], workflow_type: str) -> str:
 
 
 @activity.defn
+@classify_activity_errors
 async def dispatch_content_outbox(request: DispatchOutboxInput) -> int:
     environment = _resolve(request.environment_id)
     factory = create_session_factory(environment.database_url)

@@ -33,6 +33,16 @@ class Settings(BaseSettings):
     port: int = 8088
     log_level: str = "INFO"
 
+    # Internal, mTLS-only listener for server-side source integration. It
+    # accepts HTTP Basic app passwords only and is never published publicly.
+    internal_host: str = "0.0.0.0"
+    internal_port: int = 8089
+    internal_public_url: str = "https://jmap-internal.rosalind.test"
+    internal_tls_cert: str | None = None
+    internal_tls_key: str | None = None
+    internal_tls_ca: str | None = None
+    internal_require_client_cert: bool = True
+
     @property
     def origins(self) -> list[str]:
         return [
