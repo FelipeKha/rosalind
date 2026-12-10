@@ -23,26 +23,42 @@ class PingResult:
 @dataclass(frozen=True)
 class SourceAccountInput:
     environment_id: uuid.UUID
+    # Rosalind account resolved from the verified token; used for ownership
+    # checks, never as the provider source-account id.
     account_id: uuid.UUID
     poll_seconds: int = 300
+
+
+@dataclass(frozen=True)
+class EnsureSourceAccountInput:
+    environment_id: uuid.UUID
+    account_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class EnsureSourceAccountResult:
+    source_account_id: uuid.UUID
 
 
 @dataclass(frozen=True)
 class InitialSyncInput:
     environment_id: uuid.UUID
     account_id: uuid.UUID
+    source_account_id: uuid.UUID
 
 
 @dataclass(frozen=True)
 class IncrementalSyncInput:
     environment_id: uuid.UUID
     account_id: uuid.UUID
+    source_account_id: uuid.UUID
 
 
 @dataclass(frozen=True)
 class CapturePendingInput:
     environment_id: uuid.UUID
     account_id: uuid.UUID
+    source_account_id: uuid.UUID
     limit: int = 50
 
 

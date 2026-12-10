@@ -8,6 +8,7 @@ from rosalind_indexing.orchestration.workflows.indexing import (
     IndexContentWorkflow,
     ReconcileIndexingWorkflow,
     ReindexWorkflow,
+    ReprocessEnvironmentWorkflow,
 )
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "IndexContentWorkflow",
     "ReconcileIndexingWorkflow",
     "ReindexWorkflow",
+    "ReprocessEnvironmentWorkflow",
 ]

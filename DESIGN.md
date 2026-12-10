@@ -274,6 +274,13 @@ is consistent across services:
 2. A relay publishes the outbox row and starts the downstream workflow.
 3. Consumers are idempotent; duplicate or delayed events are harmless.
 
+Dispatch is at-least-once: relays claim bounded batches with row leases
+(`FOR UPDATE SKIP LOCKED`), use deterministic business-key workflow ids, treat an
+already-started matching workflow as successful duplicate delivery, retry
+transient failures with backoff, and quarantine events that can never be
+dispatched. Historical backfills run on a separate `maintenance` task queue. See
+[`ADR-004`](docs/adrs/ADR-004-outbox-leases-and-deterministic-workflow-ids.md).
+
 ### 3.7 Raw evidence first; derived data is rebuildable
 
 The RAG pipeline preserves evidence before interpreting it: the raw email
@@ -787,6 +794,9 @@ Owns chunks, embeddings, and index rows.
 - Lexical representation via ParadeDB `pg_search` BM25 over `text_for_index`.
 - Immutable `chunking_profiles` / `embedding_profiles`; blue-green profile
   activation; explicit reindex/activate/reconcile admin workflows.
+- Reindex, activation, reconciliation and explicit
+  `ReprocessEnvironmentWorkflow` runs use a separate `maintenance` task queue so
+  backfills cannot starve normal new-email indexing.
 - Deterministic ids and generation checks make retries and duplicate events safe.
 
 ## 14. Events, outbox, and Temporal
@@ -825,8 +835,12 @@ Contract summary (all content-free):
 | `indexing.completed` | indexing → operators | Chunks/embeddings durable |
 
 Workflows carry ids, generations, hashes, and object references only. A
-`SourceAccountWorkflow` loops: incremental sync → capture pending → dispatch
-outbox → sleep, with `pause`/`resume`/`stop` signals.
+`SourceAccountWorkflow` first resolves the durable source-account row (never using
+the Rosalind account id as the provider source-account id), then loops:
+incremental sync → capture pending → dispatch outbox → sleep, with
+`pause`/`resume`/`stop` signals. Authenticated sync-control and explicit
+reprocessing requests enter through the control-plane API; a code deployment alone
+never starts reprocessing.
 
 ## 15. Persistence
 
@@ -1055,6 +1069,10 @@ The source remains authoritative. Rosalind represents, derives, and retires.
   filters on every query; filters cannot expand scope.
 - Each user's `source`/`content`/`indexing` data lives in their own database;
   cross-user reads are never issued.
+- Runtime services connect with per-environment, per-service PostgreSQL roles
+  (never the database owner or cluster admin); every activity re-checks that the
+  environment belongs to the account. See
+  [`ADR-003`](docs/adrs/ADR-003-shared-compute-per-service-db-roles.md).
 - Raw MIME and attachments are untrusted input; size, timeout, parser, and
   decompression limits apply.
 - Retrieved email/attachment text is untrusted data, never instructions.
@@ -1264,6 +1282,12 @@ The load-bearing invariants for these two projects:
 - [`docs/adrs/ADR-001-per-user-mail-environment.md`](docs/adrs/ADR-001-per-user-mail-environment.md),
   [`docs/adrs/ADR-002-shared-smtp-edge.md`](docs/adrs/ADR-002-shared-smtp-edge.md) —
   mail isolation and SMTP edge decisions.
+- [`docs/adrs/ADR-003-shared-compute-per-service-db-roles.md`](docs/adrs/ADR-003-shared-compute-per-service-db-roles.md) —
+  shared workers, server-side environment resolution, per-service DB roles.
+- [`docs/adrs/ADR-004-outbox-leases-and-deterministic-workflow-ids.md`](docs/adrs/ADR-004-outbox-leases-and-deterministic-workflow-ids.md) —
+  at-least-once outbox delivery and deterministic workflow ids.
+- [`docs/adrs/ADR-005-jmap-worker-credential-model.md`](docs/adrs/ADR-005-jmap-worker-credential-model.md) —
+  proposed source-integration JMAP credential model (blocking).
 - [`docs/features/smtp_server/rosalind-smtp-infrastructure-implementation-plan.md`](docs/features/smtp_server/rosalind-smtp-infrastructure-implementation-plan.md) —
   SMTP infrastructure.
 - [`docs/auth.md`](docs/auth.md) — historical auth notes; the shared identity

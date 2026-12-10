@@ -86,6 +86,16 @@ class ActivateProfilesOutcome:
 
 
 @dataclass(frozen=True, slots=True)
+class ReprocessOutcome:
+    processed: int
+    indexed: int
+    skipped: int
+    activated: bool
+    chunking_profile_id: uuid.UUID | None = None
+    embedding_profile_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ReconcileInput:
     environment_id: uuid.UUID
 

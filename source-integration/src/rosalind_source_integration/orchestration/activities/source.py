@@ -13,6 +13,9 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from rosalind_contracts import EventType
+from rosalind_identity.adapters.outbound.control_postgres import (
+    ControlEnvironmentRepository,
+)
 from rosalind_identity.adapters.outbound.secrets import FileSecretProvider
 from temporalio import activity
 
@@ -47,9 +50,13 @@ from rosalind_source_integration.config import settings
 from rosalind_source_integration.orchestration.contracts import (
     CapturePendingInput,
     DispatchOutboxInput,
+    EnsureSourceAccountInput,
+    EnsureSourceAccountResult,
     IncrementalSyncInput,
     InitialSyncInput,
 )
+
+_SOURCE_TYPE = "stalwart_jmap"
 
 
 def _resolve(environment_id: uuid.UUID) -> DataEnvironment:
@@ -64,6 +71,14 @@ def _resolve(environment_id: uuid.UUID) -> DataEnvironment:
         ),
     )
     return resolver.resolve(environment_id)
+
+
+def _assert_owned(account_id: uuid.UUID, environment_id: uuid.UUID) -> None:
+    """Re-check that the environment belongs to the account and is active."""
+    repository = ControlEnvironmentRepository(
+        control_database_url=settings.control_database_url
+    )
+    repository.resolve_for_account(account_id, requested_environment_id=environment_id)
 
 
 def _connector() -> JmapClient:
@@ -91,7 +106,44 @@ def _storage() -> S3ObjectStorage:
 
 
 @activity.defn
+def ensure_source_account(
+    request: EnsureSourceAccountInput,
+) -> EnsureSourceAccountResult:
+    """Resolve or create the provider source account for this environment.
+
+    The Rosalind account is verified against the environment, then mapped to a
+    durable ``source_accounts`` row. All later stages use the source-account id,
+    not the Rosalind account id.
+    """
+    _assert_owned(request.account_id, request.environment_id)
+    environment = _resolve(request.environment_id)
+    factory = create_session_factory(environment.database_url)
+    provider_account_id = str(request.account_id)
+    with SourceUnitOfWork(factory) as unit:
+        existing = unit.accounts.get_by_provider(
+            environment_id=request.environment_id,
+            source_type=_SOURCE_TYPE,
+            provider_account_id=provider_account_id,
+        )
+        if existing is not None:
+            return EnsureSourceAccountResult(source_account_id=existing.id)
+        created = unit.accounts.add(
+            environment_id=request.environment_id,
+            source_type=_SOURCE_TYPE,
+            account_name=provider_account_id,
+            endpoint_reference=settings.jmap_base_url,
+            credential_secret_ref=(
+                f"source/{request.environment_id}/{provider_account_id}"
+            ),
+            provider_account_id=provider_account_id,
+        )
+        unit.commit()
+        return EnsureSourceAccountResult(source_account_id=created.id)
+
+
+@activity.defn
 async def sync_initial(request: InitialSyncInput) -> SyncOutcome:
+    _assert_owned(request.account_id, request.environment_id)
     environment = _resolve(request.environment_id)
     factory = create_session_factory(environment.database_url)
     async with _connector() as connector:
@@ -101,13 +153,14 @@ async def sync_initial(request: InitialSyncInput) -> SyncOutcome:
             ).initial_sync(
                 unit,
                 connector,
-                account_id=request.account_id,
+                account_id=request.source_account_id,
                 environment_id=request.environment_id,
             )
 
 
 @activity.defn
 async def sync_incremental(request: IncrementalSyncInput) -> SyncOutcome:
+    _assert_owned(request.account_id, request.environment_id)
     environment = _resolve(request.environment_id)
     factory = create_session_factory(environment.database_url)
     async with _connector() as connector:
@@ -115,13 +168,14 @@ async def sync_incremental(request: IncrementalSyncInput) -> SyncOutcome:
             return await EmailSyncService().sync_email_changes(
                 unit,
                 connector,
-                account_id=request.account_id,
+                account_id=request.source_account_id,
                 environment_id=request.environment_id,
             )
 
 
 @activity.defn
 async def capture_pending(request: CapturePendingInput) -> CaptureBatchOutcome:
+    _assert_owned(request.account_id, request.environment_id)
     environment = _resolve(request.environment_id)
     factory = create_session_factory(environment.database_url)
     capture = RawMessageCapture(
@@ -133,7 +187,7 @@ async def capture_pending(request: CapturePendingInput) -> CaptureBatchOutcome:
                 environment=environment,
                 connector=connector,
                 uow=unit,
-                account_id=request.account_id,
+                account_id=request.source_account_id,
                 limit=request.limit,
             )
 
@@ -151,6 +205,7 @@ def _content_workflow_id(event: Mapping[str, object], workflow_type: str) -> str
 
 @activity.defn
 async def dispatch_outbox(request: DispatchOutboxInput) -> int:
+    _assert_owned(request.account_id, request.environment_id)
     environment = _resolve(request.environment_id)
     factory = create_session_factory(environment.database_url)
     client = await get_temporal_client()

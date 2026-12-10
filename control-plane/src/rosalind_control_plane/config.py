@@ -46,6 +46,16 @@ class Settings(BaseSettings):
     temporal_namespace: str = "default"
     temporal_task_queue: str = "migrations"
 
+    # Source-sync orchestration. The API starts/signals the long-running
+    # SourceAccountWorkflow by type name; the source worker registers it.
+    source_workflow_type: str = "SourceAccountWorkflow"
+    source_task_queue: str = "source-jmap-io"
+    sync_poll_seconds: int = 300
+
+    # Explicit reprocessing / profile migration runs on the maintenance queue.
+    reprocess_workflow_type: str = "ReprocessEnvironmentWorkflow"
+    maintenance_task_queue: str = "maintenance"
+
     # Mail environments: one Stalwart pod per user, backed by a dedicated
     # PostgreSQL database and S3 bucket. The control plane stores references,
     # never credential values.

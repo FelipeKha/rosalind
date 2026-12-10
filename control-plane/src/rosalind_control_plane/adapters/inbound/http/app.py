@@ -12,7 +12,13 @@ import uuid
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, status
-from rosalind_identity import Principal
+from pydantic import BaseModel, Field
+from rosalind_identity import (
+    EnvironmentNotActiveError,
+    EnvironmentNotFoundError,
+    EnvironmentNotOwnedError,
+    Principal,
+)
 from rosalind_identity.adapters.inbound.fastapi import require_principal
 from rosalind_identity.adapters.outbound.control_postgres import (
     ControlAccountRepository,
@@ -23,6 +29,7 @@ from rosalind_identity.application.authenticator import Authenticator
 from temporalio.client import Client
 from temporalio.common import WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
+from temporalio.service import RPCError
 
 from rosalind_control_plane.adapters.outbound.control_mail_environments import (
     ControlMailEnvironmentRegistry,
@@ -49,6 +56,12 @@ _STARTABLE_STATUSES = frozenset(
         MailEnvironmentStatus.DELETING,
     }
 )
+
+
+class ReprocessRequest(BaseModel):
+    migration_id: uuid.UUID
+    activate: bool = True
+    batch_size: int = Field(default=50, ge=1, le=1000)
 
 
 def _status_payload(
@@ -202,5 +215,181 @@ def create_app(
     ) -> dict[str, Any]:
         environment = registry.find_live_for_account(principal.account_id)
         return _status_payload(config, principal, environment)
+
+    def _sync_workflow_id(principal: Principal) -> str:
+        return f"source-account:{principal.account_id}"
+
+    def _resolve_environment(principal: Principal) -> Any:
+        try:
+            return authenticator.resolve_environment(principal)
+        except EnvironmentNotOwnedError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Environment is not owned by this account",
+            ) from exc
+        except EnvironmentNotFoundError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="No data environment is available",
+            ) from exc
+        except EnvironmentNotActiveError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Data environment is not active",
+            ) from exc
+
+    @app.post("/api/sync/start")
+    async def start_sync(
+        principal: Principal = Depends(principal_dependency),  # noqa: B008
+    ) -> dict[str, Any]:
+        environment = _resolve_environment(principal)
+        workflow_id = _sync_workflow_id(principal)
+        request = {
+            "environment_id": str(environment.environment_id),
+            "account_id": str(principal.account_id),
+            "poll_seconds": config.sync_poll_seconds,
+        }
+        client = await _temporal()
+        try:
+            await client.start_workflow(
+                config.source_workflow_type,
+                request,
+                id=workflow_id,
+                task_queue=config.source_task_queue,
+                id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
+            )
+        except WorkflowAlreadyStartedError:
+            # Idempotent start: the sync loop already exists.
+            pass
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Sync orchestration is temporarily unavailable",
+                headers={"Retry-After": "5"},
+            ) from exc
+        return {
+            "workflow_id": workflow_id,
+            "environment_id": str(environment.environment_id),
+            "status": "started",
+        }
+
+    async def _signal_sync(principal: Principal, signal_name: str) -> dict[str, Any]:
+        client = await _temporal()
+        handle = client.get_workflow_handle(_sync_workflow_id(principal))
+        try:
+            await handle.signal(signal_name)
+        except RPCError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No sync workflow to signal",
+            ) from exc
+        return {
+            "workflow_id": _sync_workflow_id(principal),
+            "signal": signal_name,
+            "status": "signalled",
+        }
+
+    @app.post("/api/sync/pause")
+    async def pause_sync(
+        principal: Principal = Depends(principal_dependency),  # noqa: B008
+    ) -> dict[str, Any]:
+        return await _signal_sync(principal, "pause")
+
+    @app.post("/api/sync/resume")
+    async def resume_sync(
+        principal: Principal = Depends(principal_dependency),  # noqa: B008
+    ) -> dict[str, Any]:
+        return await _signal_sync(principal, "resume")
+
+    @app.post("/api/sync/stop")
+    async def stop_sync(
+        principal: Principal = Depends(principal_dependency),  # noqa: B008
+    ) -> dict[str, Any]:
+        return await _signal_sync(principal, "stop")
+
+    @app.get("/api/sync/status")
+    async def sync_status(
+        principal: Principal = Depends(principal_dependency),  # noqa: B008
+    ) -> dict[str, Any]:
+        workflow_id = _sync_workflow_id(principal)
+        client = await _temporal()
+        handle = client.get_workflow_handle(workflow_id)
+        try:
+            description = await handle.describe()
+        except RPCError:
+            return {"workflow_id": workflow_id, "status": "not_started"}
+        run_status = getattr(description.status, "name", str(description.status))
+        return {
+            "workflow_id": workflow_id,
+            "run_id": description.run_id,
+            "status": run_status.lower(),
+            "start_time": (
+                description.start_time.isoformat()
+                if description.start_time is not None
+                else None
+            ),
+        }
+
+    def _reprocess_workflow_id(
+        migration_id: uuid.UUID, environment_id: uuid.UUID
+    ) -> str:
+        return f"reprocess:{environment_id}:{migration_id}"
+
+    @app.post("/api/reprocess")
+    async def request_reprocess(
+        body: ReprocessRequest,
+        principal: Principal = Depends(principal_dependency),  # noqa: B008
+    ) -> dict[str, Any]:
+        environment = _resolve_environment(principal)
+        workflow_id = _reprocess_workflow_id(
+            body.migration_id, environment.environment_id
+        )
+        client = await _temporal()
+        try:
+            await client.start_workflow(
+                config.reprocess_workflow_type,
+                {
+                    "environment_id": str(environment.environment_id),
+                    "migration_id": str(body.migration_id),
+                    "batch_size": body.batch_size,
+                    "activate": body.activate,
+                },
+                id=workflow_id,
+                task_queue=config.maintenance_task_queue,
+                id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
+            )
+        except WorkflowAlreadyStartedError:
+            pass
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Reprocessing is temporarily unavailable",
+                headers={"Retry-After": "5"},
+            ) from exc
+        return {
+            "workflow_id": workflow_id,
+            "migration_id": str(body.migration_id),
+            "status": "started",
+        }
+
+    @app.get("/api/reprocess/{migration_id}")
+    async def reprocess_status(
+        migration_id: uuid.UUID,
+        principal: Principal = Depends(principal_dependency),  # noqa: B008
+    ) -> dict[str, Any]:
+        environment = _resolve_environment(principal)
+        workflow_id = _reprocess_workflow_id(migration_id, environment.environment_id)
+        client = await _temporal()
+        handle = client.get_workflow_handle(workflow_id)
+        try:
+            description = await handle.describe()
+        except RPCError:
+            return {"workflow_id": workflow_id, "status": "not_started"}
+        run_status = getattr(description.status, "name", str(description.status))
+        return {
+            "workflow_id": workflow_id,
+            "status": run_status.lower(),
+            "run_id": description.run_id,
+        }
 
     return app

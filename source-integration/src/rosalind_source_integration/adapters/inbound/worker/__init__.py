@@ -13,6 +13,7 @@ from rosalind_source_integration.logging import configure_logging
 from rosalind_source_integration.orchestration.activities import (
     capture_pending,
     dispatch_outbox,
+    ensure_source_account,
     ping,
     sync_incremental,
     sync_initial,
@@ -36,6 +37,7 @@ async def run_worker() -> None:
         workflows=[PingWorkflow, SourceAccountWorkflow],
         activities=[
             ping,
+            ensure_source_account,
             sync_initial,
             sync_incremental,
             capture_pending,

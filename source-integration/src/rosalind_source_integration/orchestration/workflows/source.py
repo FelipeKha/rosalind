@@ -15,6 +15,7 @@ from temporalio.common import RetryPolicy
 from rosalind_source_integration.orchestration.contracts import (
     CapturePendingInput,
     DispatchOutboxInput,
+    EnsureSourceAccountInput,
     IncrementalSyncInput,
     InitialSyncInput,
     SourceAccountInput,
@@ -24,6 +25,7 @@ with workflow.unsafe.imports_passed_through():
     from rosalind_source_integration.orchestration.activities.source import (
         capture_pending,
         dispatch_outbox,
+        ensure_source_account,
         sync_incremental,
         sync_initial,
     )
@@ -43,11 +45,23 @@ class SourceAccountWorkflow:
 
     @workflow.run
     async def run(self, request: SourceAccountInput) -> None:
+        resolved = await workflow.execute_activity(
+            ensure_source_account,
+            EnsureSourceAccountInput(
+                environment_id=request.environment_id,
+                account_id=request.account_id,
+            ),
+            start_to_close_timeout=timedelta(minutes=5),
+            retry_policy=_RETRY,
+        )
+        source_account_id = resolved.source_account_id
+
         await workflow.execute_activity(
             sync_initial,
             InitialSyncInput(
                 environment_id=request.environment_id,
                 account_id=request.account_id,
+                source_account_id=source_account_id,
             ),
             start_to_close_timeout=timedelta(hours=2),
             retry_policy=_RETRY,
@@ -63,6 +77,7 @@ class SourceAccountWorkflow:
                 IncrementalSyncInput(
                     environment_id=request.environment_id,
                     account_id=request.account_id,
+                    source_account_id=source_account_id,
                 ),
                 start_to_close_timeout=timedelta(minutes=30),
                 retry_policy=_RETRY,
@@ -72,6 +87,7 @@ class SourceAccountWorkflow:
                 CapturePendingInput(
                     environment_id=request.environment_id,
                     account_id=request.account_id,
+                    source_account_id=source_account_id,
                 ),
                 start_to_close_timeout=timedelta(minutes=30),
                 retry_policy=_RETRY,

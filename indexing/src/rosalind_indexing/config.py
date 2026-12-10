@@ -37,11 +37,15 @@ class Settings(BaseSettings):
     temporal_address: str = "127.0.0.1:7233"
     temporal_namespace: str = "default"
     temporal_task_queue: str = "indexing"
+    # Low-priority queue for reindex/activate/reconcile/backfills so they do
+    # not starve normal new-email indexing.
+    maintenance_task_queue: str = "maintenance"
     index_content_workflow_type: str = "IndexContentWorkflow"
     delete_indexed_resource_workflow_type: str = "DeleteIndexedResourceWorkflow"
     reindex_workflow_type: str = "ReindexWorkflow"
     activate_profiles_workflow_type: str = "ActivateProfilesWorkflow"
     reconcile_workflow_type: str = "ReconcileIndexingWorkflow"
+    reprocess_workflow_type: str = "ReprocessEnvironmentWorkflow"
     outbox_batch_limit: int = 100
     outbox_max_attempts: int = 10
     outbox_retry_base_seconds: float = 5.0

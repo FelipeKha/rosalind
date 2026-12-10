@@ -25,6 +25,7 @@ from rosalind_indexing.orchestration.contracts import (
     ReconcileInput,
     ReconcileOutcome,
     ReindexOutcome,
+    ReprocessOutcome,
 )
 
 with workflow.unsafe.imports_passed_through():
@@ -177,6 +178,56 @@ class ReindexWorkflow:
                     }
                 )
         return ReindexOutcome(processed=processed, indexed=indexed, skipped=skipped)
+
+
+@workflow.defn
+class ReprocessEnvironmentWorkflow:
+    """Build new index output, then optionally activate it (blue-green).
+
+    Started explicitly by an authorized operator/API request, never by a code
+    deployment. Reindexes from persisted extracted content in bounded batches,
+    then activates the configured profiles only after reindexing completes.
+    """
+
+    @workflow.run
+    async def run(self, request: dict[str, object]) -> ReprocessOutcome:
+        environment_id = _require_uuid(request, "environment_id")
+        migration_id = _require_uuid(request, "migration_id")
+        batch_size = _int(request, "batch_size", 50)
+        activate = bool(request.get("activate", True))
+
+        reindex_request: dict[str, object] = {
+            "environment_id": str(environment_id),
+            "batch_size": batch_size,
+        }
+        reindexed = await workflow.execute_child_workflow(
+            ReindexWorkflow.run,
+            reindex_request,
+            id=f"reprocess-reindex:{environment_id}:{migration_id}",
+        )
+
+        chunking_profile_id: uuid.UUID | None = None
+        embedding_profile_id: uuid.UUID | None = None
+        if activate:
+            activate_request: dict[str, object] = {
+                "environment_id": str(environment_id)
+            }
+            activated = await workflow.execute_child_workflow(
+                ActivateProfilesWorkflow.run,
+                activate_request,
+                id=f"reprocess-activate:{environment_id}:{migration_id}",
+            )
+            chunking_profile_id = activated.chunking_profile_id
+            embedding_profile_id = activated.embedding_profile_id
+
+        return ReprocessOutcome(
+            processed=reindexed.processed,
+            indexed=reindexed.indexed,
+            skipped=reindexed.skipped,
+            activated=activate,
+            chunking_profile_id=chunking_profile_id,
+            embedding_profile_id=embedding_profile_id,
+        )
 
 
 @workflow.defn

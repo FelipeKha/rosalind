@@ -1,4 +1,9 @@
-"""Indexing Temporal worker bootstrap."""
+"""Indexing Temporal worker bootstrap.
+
+Normal content indexing runs on the ``indexing`` queue. Reindexing, profile
+activation, reconciliation and reprocessing run on a separate ``maintenance``
+queue so backfills cannot starve new-email work.
+"""
 
 from __future__ import annotations
 
@@ -25,6 +30,7 @@ from rosalind_indexing.orchestration.workflows import (
     IndexContentWorkflow,
     ReconcileIndexingWorkflow,
     ReindexWorkflow,
+    ReprocessEnvironmentWorkflow,
 )
 
 logger = logging.getLogger("rosalind.indexing.worker")
@@ -35,22 +41,28 @@ async def run_worker() -> None:
         settings.temporal_address,
         namespace=settings.temporal_namespace,
     )
-    worker = Worker(
+    indexing_worker = Worker(
         client,
         task_queue=settings.temporal_task_queue,
+        workflows=[IndexContentWorkflow, DeleteIndexedResourceWorkflow],
+        activities=[
+            index_content,
+            delete_indexed_resource,
+            dispatch_indexing_outbox,
+        ],
+    )
+    maintenance_worker = Worker(
+        client,
+        task_queue=settings.maintenance_task_queue,
         workflows=[
-            IndexContentWorkflow,
-            DeleteIndexedResourceWorkflow,
             ReindexWorkflow,
             ActivateProfilesWorkflow,
             ReconcileIndexingWorkflow,
+            ReprocessEnvironmentWorkflow,
         ],
         activities=[
-            index_content,
-            reindex_content,
-            delete_indexed_resource,
-            dispatch_indexing_outbox,
             list_reindex_candidates,
+            reindex_content,
             activate_profiles,
             reconcile_environment,
         ],
@@ -60,9 +72,10 @@ async def run_worker() -> None:
         extra={
             "temporal_address": settings.temporal_address,
             "task_queue": settings.temporal_task_queue,
+            "maintenance_task_queue": settings.maintenance_task_queue,
         },
     )
-    await worker.run()
+    await asyncio.gather(indexing_worker.run(), maintenance_worker.run())
 
 
 def main() -> None:

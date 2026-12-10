@@ -40,6 +40,15 @@ def _build_parser() -> argparse.ArgumentParser:
     reconcile.add_argument("--environment", required=True, type=uuid.UUID)
     reconcile.add_argument("--wait", action="store_true")
 
+    reprocess = sub.add_parser(
+        "reprocess", help="reindex and optionally activate a new profile"
+    )
+    reprocess.add_argument("--environment", required=True, type=uuid.UUID)
+    reprocess.add_argument("--migration-id", required=True, type=uuid.UUID)
+    reprocess.add_argument("--batch-size", type=int, default=50)
+    reprocess.add_argument("--no-activate", action="store_true")
+    reprocess.add_argument("--wait", action="store_true")
+
     return parser
 
 
@@ -58,7 +67,7 @@ async def _start(
         workflow_type,
         payload,
         id=workflow_id,
-        task_queue=settings.temporal_task_queue,
+        task_queue=settings.maintenance_task_queue,
     )
     print(f"started {workflow_type} id={workflow_id}")
     if wait:
@@ -86,6 +95,15 @@ async def _run(args: argparse.Namespace) -> None:
         workflow_type = settings.reconcile_workflow_type
         payload = {"environment_id": environment_id}
         workflow_id = f"indexing-reconcile:{environment_id}:{uuid.uuid4()}"
+    elif args.command == "reprocess":
+        workflow_type = settings.reprocess_workflow_type
+        payload = {
+            "environment_id": environment_id,
+            "migration_id": str(args.migration_id),
+            "batch_size": args.batch_size,
+            "activate": not args.no_activate,
+        }
+        workflow_id = f"reprocess:{environment_id}:{args.migration_id}"
     else:  # pragma: no cover - argparse enforces the choice
         raise ValueError(args.command)
 
