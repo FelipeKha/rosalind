@@ -14,6 +14,7 @@ other users: each lives inside a ``0700`` directory under the configured root.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import uuid
@@ -66,8 +67,34 @@ class FileMailCertificateAuthority:
             server_auth=False,
         )
 
+    def ensure_service_certificate(
+        self,
+        *,
+        common_name: str,
+        dns_names: tuple[str, ...] = (),
+        ip_addresses: tuple[str, ...] = (),
+    ) -> IssuedCertificate:
+        """Issue a server certificate with extra DNS/IP SANs.
+
+        Used for shared service listeners (for example the internal JMAP
+        gateway) that are reached by name and by loopback address.
+        """
+        return self._ensure_certificate(
+            directory=self._root / "services" / common_name,
+            common_name=common_name,
+            server_auth=True,
+            dns_names=dns_names,
+            ip_addresses=ip_addresses,
+        )
+
     def _ensure_certificate(
-        self, *, directory: Path, common_name: str, server_auth: bool
+        self,
+        *,
+        directory: Path,
+        common_name: str,
+        server_auth: bool,
+        dns_names: tuple[str, ...] = (),
+        ip_addresses: tuple[str, ...] = (),
     ) -> IssuedCertificate:
         if not _SAFE_NAME.match(common_name):
             raise ValueError(f"invalid certificate common name {common_name!r}")
@@ -114,7 +141,11 @@ class FileMailCertificateAuthority:
                 critical=True,
             )
             .add_extension(
-                x509.SubjectAlternativeName([x509.DNSName(common_name)]),
+                x509.SubjectAlternativeName(
+                    self._subject_alternative_names(
+                        common_name, dns_names, ip_addresses
+                    )
+                ),
                 critical=False,
             )
             .add_extension(
@@ -217,6 +248,20 @@ class FileMailCertificateAuthority:
         if authority.key_identifier != ca_key_id:
             return False
         return certificate.not_valid_after_utc - self._renew_before > datetime.now(UTC)
+
+    @staticmethod
+    def _subject_alternative_names(
+        common_name: str,
+        dns_names: tuple[str, ...],
+        ip_addresses: tuple[str, ...],
+    ) -> list[x509.GeneralName]:
+        names: list[x509.GeneralName] = [x509.DNSName(common_name)]
+        for name in dns_names:
+            if name != common_name:
+                names.append(x509.DNSName(name))
+        for address in ip_addresses:
+            names.append(x509.IPAddress(ipaddress.ip_address(address)))
+        return names
 
     @staticmethod
     def _key_identifier(certificate: x509.Certificate) -> bytes:

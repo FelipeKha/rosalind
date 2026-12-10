@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     # mTLS gateway URL (production).
     jmap_credential_mode: str = "static"
     internal_jmap_url: str = ""
+    # mTLS client identity for the internal JMAP gateway route (source_account
+    # mode). ``jmap_ca_bundle`` also verifies the gateway's server certificate.
+    jmap_ca_bundle: str | None = None
+    jmap_client_cert: str | None = None
+    jmap_client_key: str | None = None
 
     # Temporal orchestrator.
     temporal_address: str = "127.0.0.1:7233"

@@ -421,12 +421,21 @@ services:
       ROSALIND_JMAP_ALLOWED_ORIGINS: ${ROSALIND_JMAP_ALLOWED_ORIGINS:-https://mail.rosalind.test}
       ROSALIND_JMAP_HOST: 0.0.0.0
       ROSALIND_JMAP_PORT: "8088"
+      ROSALIND_JMAP_INTERNAL_HOST: 0.0.0.0
+      ROSALIND_JMAP_INTERNAL_PORT: "8089"
+      ROSALIND_JMAP_INTERNAL_PUBLIC_URL: ${ROSALIND_JMAP_INTERNAL_PUBLIC_URL:-https://localhost:8089}
+      ROSALIND_JMAP_INTERNAL_TLS_CERT: /pki/services/jmap-internal/jmap-internal.pem
+      ROSALIND_JMAP_INTERNAL_TLS_KEY: /pki/services/jmap-internal/jmap-internal-key.pem
+      ROSALIND_JMAP_INTERNAL_TLS_CA: /pki/ca.pem
+      ROSALIND_JMAP_INTERNAL_REQUIRE_CLIENT_CERT: "true"
       ROSALIND_JMAP_LOG_LEVEL: ${ROSALIND_JMAP_LOG_LEVEL:-INFO}
       SSL_CERT_FILE: /certs/rootCA.pem
     ports:
       - "127.0.0.1:${ROSALIND_JMAP_PORT:-8088}:8088"
+      - "127.0.0.1:${ROSALIND_JMAP_INTERNAL_PORT:-8089}:8089"
     volumes:
       - ./infra/caddy/certs:/certs:ro
+      - ${HOME}/.rosalind/mail/pki:/pki:ro
     depends_on:
       control-plane-migrate:
         condition: service_completed_successfully

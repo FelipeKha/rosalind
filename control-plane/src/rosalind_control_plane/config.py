@@ -93,6 +93,8 @@ class Settings(BaseSettings):
     mail_certificate_valid_days: int = 365
     mail_certificate_renew_before_days: int = 30
     mail_ingress_certificate_name: str = "postfix-ingress"
+    mail_internal_certificate_name: str = "jmap-internal"
+    source_integration_certificate_name: str = "source-integration"
     secret_root: str = str(Path.home() / ".rosalind" / "secrets")
     mail_database_admin_url: str = (
         "postgresql+psycopg://rosalind_mail:rosalind_mail@localhost:5433/postgres"

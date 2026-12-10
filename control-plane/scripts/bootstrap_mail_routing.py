@@ -27,13 +27,24 @@ def main() -> int:
     if _ROLE.match(role) is None:
         raise SystemExit(f"invalid routing role name {role!r}")
 
-    # The shared ingress client certificate is used to verify LMTP mTLS, so it
-    # must exist before Postfix ingress starts.
-    FileMailCertificateAuthority(
+    ca = FileMailCertificateAuthority(
         root=Path(settings.mail_pki_root),
         valid_days=settings.mail_certificate_valid_days,
         renew_before_days=settings.mail_certificate_renew_before_days,
-    ).ensure_client_certificate(common_name=settings.mail_ingress_certificate_name)
+    )
+    # The shared ingress client certificate is used to verify LMTP mTLS, so it
+    # must exist before Postfix ingress starts.
+    ca.ensure_client_certificate(common_name=settings.mail_ingress_certificate_name)
+    # The source-integration worker presents this client certificate to the
+    # internal JMAP listener, which serves this server certificate over mTLS.
+    ca.ensure_client_certificate(
+        common_name=settings.source_integration_certificate_name
+    )
+    ca.ensure_service_certificate(
+        common_name=settings.mail_internal_certificate_name,
+        dns_names=("jmap-gateway", "localhost"),
+        ip_addresses=("127.0.0.1",),
+    )
 
     engine = create_engine(settings.control_database_url)
     password = settings.mail_routing_password.replace("'", "''")

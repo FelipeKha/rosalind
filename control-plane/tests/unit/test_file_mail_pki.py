@@ -71,3 +71,24 @@ def test_ca_and_certificates_are_issued_and_reused(tmp_path: Path) -> None:
         x509.ExtendedKeyUsage
     ).value
     assert ExtendedKeyUsageOID.CLIENT_AUTH in client_eku
+
+
+def test_service_certificate_includes_dns_and_ip_sans(tmp_path: Path) -> None:
+    ca = FileMailCertificateAuthority(root=tmp_path / "pki")
+    issued = ca.ensure_service_certificate(
+        common_name="jmap-internal",
+        dns_names=("jmap-gateway", "localhost"),
+        ip_addresses=("127.0.0.1",),
+    )
+    certificate = x509.load_pem_x509_certificate(
+        Path(issued.certificate_path).read_bytes()
+    )
+    sans = certificate.extensions.get_extension_for_class(
+        x509.SubjectAlternativeName
+    ).value
+    dns = set(sans.get_values_for_type(x509.DNSName))
+    assert {"jmap-internal", "jmap-gateway", "localhost"} <= dns
+    addresses = {str(value) for value in sans.get_values_for_type(x509.IPAddress)}
+    assert "127.0.0.1" in addresses
+    eku = certificate.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+    assert ExtendedKeyUsageOID.SERVER_AUTH in eku

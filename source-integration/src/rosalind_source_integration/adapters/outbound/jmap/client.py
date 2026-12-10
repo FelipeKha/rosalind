@@ -87,6 +87,9 @@ class JmapClient:
         password: str,
         timeout_seconds: float = 30.0,
         verify_tls: bool = True,
+        ca_bundle: str | None = None,
+        client_cert: str | None = None,
+        client_key: str | None = None,
         query_page_size: int = 100,
         max_get_batch: int = 100,
         max_message_bytes: int = 50 * 1024 * 1024,
@@ -98,10 +101,12 @@ class JmapClient:
         self._query_page_size = max(1, query_page_size)
         self._max_get_batch = max(1, max_get_batch)
         self._max_message_bytes = max(1, max_message_bytes)
+        certificate = (client_cert, client_key) if client_cert and client_key else None
         self._client = httpx.AsyncClient(
             auth=httpx.BasicAuth(username, password),
             timeout=httpx.Timeout(timeout_seconds),
-            verify=verify_tls,
+            verify=ca_bundle or verify_tls,
+            cert=certificate,
             follow_redirects=True,
             transport=transport,
         )
