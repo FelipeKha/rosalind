@@ -24,6 +24,8 @@ class EnvironmentStatus(StrEnum):
     ACTIVE = "active"
     SUSPENDED = "suspended"
     MIGRATING = "migrating"
+    DELETING = "deleting"
+    DELETED = "deleted"
     UNAVAILABLE = "unavailable"
 
 

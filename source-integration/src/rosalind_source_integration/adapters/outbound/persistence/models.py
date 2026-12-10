@@ -254,6 +254,11 @@ class OutboxEvent(Base):
             "created_at",
             postgresql_where=text("published_at IS NULL"),
         ),
+        Index(
+            "ix_outbox_dispatchable",
+            "next_attempt_at",
+            postgresql_where=text("published_at IS NULL AND terminal_at IS NULL"),
+        ),
         {"schema": SCHEMA},
     )
 
@@ -271,3 +276,19 @@ class OutboxEvent(Base):
     )
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_error_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Dispatch scheduling / lease. A claimed row is safe to reclaim once its
+    # lease expires, so a crashed dispatcher never strands an event.
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    locked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    locked_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    terminal_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )

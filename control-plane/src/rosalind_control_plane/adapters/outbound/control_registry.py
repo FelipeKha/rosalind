@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from rosalind_control_plane.adapters.outbound.persistence.models import (
     Environment,
+    EnvironmentServiceCredential,
 )
 
 
@@ -56,3 +57,27 @@ class ControlEnvironmentRegistry:
         with Session(self._engine) as session:
             environment = session.get(Environment, environment_id)
             return None if environment is None else environment.status
+
+    def register_service_credential(
+        self,
+        *,
+        environment_id: uuid.UUID,
+        service: str,
+        role_name: str,
+        secret_ref: str,
+    ) -> None:
+        with Session(self._engine) as session:
+            row = session.get(EnvironmentServiceCredential, (environment_id, service))
+            if row is None:
+                session.add(
+                    EnvironmentServiceCredential(
+                        environment_id=environment_id,
+                        service=service,
+                        role_name=role_name,
+                        secret_ref=secret_ref,
+                    )
+                )
+            else:
+                row.role_name = role_name
+                row.secret_ref = secret_ref
+            session.commit()

@@ -30,6 +30,8 @@ class Settings(BaseSettings):
         "postgresql+psycopg://rosalind:rosalind@localhost:5432/rosalind_control"
     )
     environment_database_prefix: str = "rosalind_env_"
+    database_credential_mode: str = "admin"
+    secret_root: str = str(Path.home() / ".rosalind" / "secrets")
 
     # Temporal orchestrator (shared cluster; not the schema source of truth).
     temporal_address: str = "127.0.0.1:7233"
@@ -41,6 +43,10 @@ class Settings(BaseSettings):
     activate_profiles_workflow_type: str = "ActivateProfilesWorkflow"
     reconcile_workflow_type: str = "ReconcileIndexingWorkflow"
     outbox_batch_limit: int = 100
+    outbox_max_attempts: int = 10
+    outbox_retry_base_seconds: float = 5.0
+    outbox_retry_max_seconds: float = 3600.0
+    outbox_lease_seconds: float = 120.0
 
     # Chunking profile defaults. Versioned in the database; tune via evaluation.
     chunk_target_tokens: int = 400

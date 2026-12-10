@@ -113,11 +113,35 @@ class OutboxRepositoryPort(Protocol):
         payload: dict[str, object],
     ) -> uuid.UUID: ...
 
+    def claim_batch(
+        self,
+        *,
+        worker_id: str,
+        limit: int = 100,
+        lease_seconds: float = 120.0,
+        now: datetime | None = None,
+    ) -> list[OutboxEvent]: ...
+
     def list_pending(self, limit: int = 100) -> list[OutboxEvent]: ...
 
     def mark_published(self, event_id: uuid.UUID) -> None: ...
 
-    def mark_failed(self, event_id: uuid.UUID, error: str) -> None: ...
+    def release(
+        self,
+        event_id: uuid.UUID,
+        *,
+        error_code: str,
+        error: str,
+        retry_at: datetime,
+    ) -> None: ...
+
+    def quarantine(
+        self,
+        event_id: uuid.UUID,
+        *,
+        error_code: str,
+        error: str,
+    ) -> None: ...
 
 
 class UnitOfWork(Protocol):

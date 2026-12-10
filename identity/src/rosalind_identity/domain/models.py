@@ -16,6 +16,7 @@ __all__ = [
     "Principal",
     "ResolvedEnvironment",
     "ResolvedMailEnvironment",
+    "ServiceCredential",
     "VerifiedToken",
 ]
 
@@ -57,6 +58,18 @@ class Principal:
     client_id: str | None = None
     scopes: frozenset[str] = field(default_factory=frozenset)
     mail_address: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ServiceCredential:
+    """A least-privilege database role for one service in one environment.
+
+    The password lives in the secret store; only the role name and an opaque
+    reference are returned here.
+    """
+
+    role_name: str
+    secret_ref: str
 
 
 @dataclass(frozen=True, slots=True)

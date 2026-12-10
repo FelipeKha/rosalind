@@ -8,8 +8,9 @@ state and outbox event together.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, or_, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from rosalind_content_processing.adapters.outbound.persistence import models
@@ -29,6 +30,7 @@ _EMAIL_CONTEXT_SQL = text(
 )
 
 _EMAIL_BODY = "email_body"
+_MAX_ERROR_CHARS = 500
 
 
 class EmailContextRepository:
@@ -333,40 +335,117 @@ class ContentOutboxRepository:
     def list_pending(self, limit: int = 100) -> list[OutboxRecord]:
         rows = self._session.scalars(
             select(models.ContentOutboxEvent)
-            .where(models.ContentOutboxEvent.published_at.is_(None))
-            .order_by(models.ContentOutboxEvent.created_at)
+            .where(
+                models.ContentOutboxEvent.published_at.is_(None),
+                models.ContentOutboxEvent.terminal_at.is_(None),
+            )
+            .order_by(
+                models.ContentOutboxEvent.next_attempt_at,
+                models.ContentOutboxEvent.created_at,
+            )
             .limit(limit)
         ).all()
-        return [
-            OutboxRecord(
-                id=row.id,
-                event_type=row.event_type,
-                aggregate_type=row.aggregate_type,
-                aggregate_id=row.aggregate_id,
-                aggregate_generation=row.aggregate_generation,
-                payload=dict(row.payload),
-                created_at=row.created_at,
-                published_at=row.published_at,
-                attempt_count=row.attempt_count,
-                last_error=row.last_error,
+        return [_outbox_record(row) for row in rows]
+
+    def claim_batch(
+        self,
+        *,
+        worker_id: str,
+        limit: int = 100,
+        lease_seconds: float = 120.0,
+        now: datetime | None = None,
+    ) -> list[OutboxRecord]:
+        now = now or utcnow()
+        lease_until = now + timedelta(seconds=lease_seconds)
+        rows = self._session.scalars(
+            select(models.ContentOutboxEvent)
+            .where(
+                models.ContentOutboxEvent.published_at.is_(None),
+                models.ContentOutboxEvent.terminal_at.is_(None),
+                models.ContentOutboxEvent.next_attempt_at <= now,
+                or_(
+                    models.ContentOutboxEvent.lease_expires_at.is_(None),
+                    models.ContentOutboxEvent.lease_expires_at < now,
+                ),
             )
-            for row in rows
-        ]
+            .order_by(
+                models.ContentOutboxEvent.next_attempt_at,
+                models.ContentOutboxEvent.created_at,
+            )
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        ).all()
+        for row in rows:
+            row.locked_at = now
+            row.locked_by = worker_id
+            row.lease_expires_at = lease_until
+        self._session.flush()
+        return [_outbox_record(row) for row in rows]
 
     def mark_published(self, event_id: uuid.UUID) -> None:
-        row = self._session.get(models.ContentOutboxEvent, event_id)
-        if row is None:
-            raise LookupError(f"outbox event {event_id} not found")
+        row = self._require(event_id)
         row.published_at = utcnow()
+        row.locked_at = None
+        row.locked_by = None
+        row.lease_expires_at = None
+        row.last_error_code = None
         self._session.flush()
 
-    def mark_failed(self, event_id: uuid.UUID, error: str) -> None:
+    def release(
+        self,
+        event_id: uuid.UUID,
+        *,
+        error_code: str,
+        error: str,
+        retry_at: datetime,
+    ) -> None:
+        row = self._require(event_id)
+        row.attempt_count += 1
+        row.last_error = error[:_MAX_ERROR_CHARS]
+        row.last_error_code = error_code
+        row.next_attempt_at = retry_at
+        row.locked_at = None
+        row.locked_by = None
+        row.lease_expires_at = None
+        self._session.flush()
+
+    def quarantine(
+        self,
+        event_id: uuid.UUID,
+        *,
+        error_code: str,
+        error: str,
+    ) -> None:
+        row = self._require(event_id)
+        row.attempt_count += 1
+        row.last_error = error[:_MAX_ERROR_CHARS]
+        row.last_error_code = error_code
+        row.terminal_at = utcnow()
+        row.locked_at = None
+        row.locked_by = None
+        row.lease_expires_at = None
+        self._session.flush()
+
+    def _require(self, event_id: uuid.UUID) -> models.ContentOutboxEvent:
         row = self._session.get(models.ContentOutboxEvent, event_id)
         if row is None:
             raise LookupError(f"outbox event {event_id} not found")
-        row.attempt_count += 1
-        row.last_error = error
-        self._session.flush()
+        return row
+
+
+def _outbox_record(row: models.ContentOutboxEvent) -> OutboxRecord:
+    return OutboxRecord(
+        id=row.id,
+        event_type=row.event_type,
+        aggregate_type=row.aggregate_type,
+        aggregate_id=row.aggregate_id,
+        aggregate_generation=row.aggregate_generation,
+        payload=dict(row.payload),
+        created_at=row.created_at,
+        published_at=row.published_at,
+        attempt_count=row.attempt_count,
+        last_error=row.last_error,
+    )
 
 
 class PurgeRepository:

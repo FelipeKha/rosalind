@@ -9,8 +9,11 @@ per-account credential resolver is a later refinement.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
+from pathlib import Path
 
 from rosalind_contracts import EventType
+from rosalind_identity.adapters.outbound.secrets import FileSecretProvider
 from temporalio import activity
 
 from rosalind_source_integration.adapters.outbound.environments import (
@@ -53,6 +56,12 @@ def _resolve(environment_id: uuid.UUID) -> DataEnvironment:
     resolver = ControlEnvironmentResolver(
         control_database_url=settings.control_database_url,
         admin_database_url=settings.database_admin_url,
+        credential_mode=settings.database_credential_mode,
+        secret_provider=(
+            FileSecretProvider(Path(settings.secret_root))
+            if settings.database_credential_mode == "service"
+            else None
+        ),
     )
     return resolver.resolve(environment_id)
 
@@ -129,6 +138,17 @@ async def capture_pending(request: CapturePendingInput) -> CaptureBatchOutcome:
             )
 
 
+def _content_workflow_id(event: Mapping[str, object], workflow_type: str) -> str:
+    """Derive a generation-stable id so duplicate dispatch is a no-op."""
+    payload = event.get("payload")
+    generation = payload.get("source_generation") if isinstance(payload, dict) else None
+    source_account_id = event.get("source_account_id")
+    resource_id = event.get("resource_id")
+    if event.get("event_type") == EventType.SOURCE_EMAIL_DESTROYED.value:
+        return f"delete-email:{source_account_id}:{resource_id}:{generation}"
+    return f"process-email:{source_account_id}:{resource_id}:{generation}"
+
+
 @activity.defn
 async def dispatch_outbox(request: DispatchOutboxInput) -> int:
     environment = _resolve(request.environment_id)
@@ -146,6 +166,14 @@ async def dispatch_outbox(request: DispatchOutboxInput) -> int:
                 settings.delete_email_content_workflow_type
             ),
         },
+        workflow_id_builder=_content_workflow_id,
+    )
+    relay = OutboxRelay(
+        publisher,
+        max_attempts=settings.outbox_max_attempts,
+        retry_base_seconds=settings.outbox_retry_base_seconds,
+        retry_max_seconds=settings.outbox_retry_max_seconds,
+        lease_seconds=settings.outbox_lease_seconds,
     )
     with SourceUnitOfWork(factory) as unit:
-        return await OutboxRelay(publisher).relay(unit, limit=request.limit)
+        return await relay.relay(unit, limit=request.limit)

@@ -7,6 +7,8 @@ to the database or written to logs.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -56,6 +58,13 @@ class Settings(BaseSettings):
     sync_poll_seconds: int = 300
     capture_batch_limit: int = 50
     outbox_batch_limit: int = 100
+    # Outbox dispatch: bounded retries with exponential backoff. Events that
+    # exhaust retries or fail validation are quarantined (terminal), not retried
+    # forever.
+    outbox_max_attempts: int = 10
+    outbox_retry_base_seconds: float = 5.0
+    outbox_retry_max_seconds: float = 3600.0
+    outbox_lease_seconds: float = 120.0
 
     # Per-user data environments.
     database_admin_url: str = (
@@ -67,6 +76,11 @@ class Settings(BaseSettings):
     environment_database_prefix: str = "rosalind_env_"
     environment_object_prefix_template: str = "envs/{environment_id}"
     secret_namespace_template: str = "rosalind/env/{environment_id}"
+    # ``service`` uses the per-environment, per-service login role (least
+    # privilege). ``admin`` is the local-development fallback and must not be
+    # used in production.
+    database_credential_mode: str = "admin"
+    secret_root: str = str(Path.home() / ".rosalind" / "secrets")
 
     # Per-environment object storage (prefixes under one bucket for local dev).
     s3_bucket: str = "rosalind"

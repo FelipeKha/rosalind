@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 
@@ -12,6 +13,26 @@ class DatabaseAdmin(Protocol):
     def create_database(self, name: str) -> None: ...
 
     def ensure_extension(self, name: str, extension: str) -> None: ...
+
+    def create_login_role(self, name: str, password: str) -> None: ...
+
+    def grant_service_role(
+        self,
+        *,
+        name: str,
+        database_name: str,
+        grants: Mapping[str, Sequence[str]],
+    ) -> None: ...
+
+    def drop_login_role(self, name: str) -> None: ...
+
+
+class ServiceRoleProvisioner(Protocol):
+    """Create per-service login roles and record their secret references."""
+
+    def provision(self, *, environment_id: uuid.UUID, database_name: str) -> None: ...
+
+    def deprovision(self, *, environment_id: uuid.UUID) -> None: ...
 
 
 class EnvironmentRegistry(Protocol):
@@ -31,6 +52,15 @@ class EnvironmentRegistry(Protocol):
     def set_status(self, environment_id: uuid.UUID, status: str) -> None: ...
 
     def get_status(self, environment_id: uuid.UUID) -> str | None: ...
+
+    def register_service_credential(
+        self,
+        *,
+        environment_id: uuid.UUID,
+        service: str,
+        role_name: str,
+        secret_ref: str,
+    ) -> None: ...
 
 
 class MigrationApplier(Protocol):

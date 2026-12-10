@@ -37,7 +37,16 @@ _ENVIRONMENT_STATUSES = (
     "active",
     "suspended",
     "migrating",
+    "deleting",
+    "deleted",
     "unavailable",
+)
+_SERVICE_ROLES = (
+    "source_integration",
+    "content_processing",
+    "indexing",
+    "reconciliation",
+    "schema_migrator",
 )
 _RELEASE_STATUSES = (
     "pending",
@@ -147,6 +156,36 @@ class Environment(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class EnvironmentServiceCredential(Base):
+    """Per-service database login for one user environment.
+
+    Only the role name and a secret-store reference are stored here; the
+    password lives in the secret store. Runtime workers connect with their own
+    least-privilege role, never the environment owner or cluster admin.
+    """
+
+    __tablename__ = "environment_service_credentials"
+    __table_args__ = (
+        _in_check("service", _SERVICE_ROLES, "ck_environment_service_credentials_role"),
+        {"schema": SCHEMA},
+    )
+
+    environment_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey(f"{SCHEMA}.environments.environment_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    service: Mapped[str] = mapped_column(Text, primary_key=True)
+    role_name: Mapped[str] = mapped_column(Text, nullable=False)
+    secret_ref: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    rotated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
 

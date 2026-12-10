@@ -1,14 +1,24 @@
 """Relay content outbox events to the indexing service.
 
-Lifts routing fields out of the stored payload into a shared ``EventEnvelope``,
-publishes it, and isolates per-event failures.
+Events are claimed with safe leasing, lifted into a shared ``EventEnvelope``,
+and published. Per-event failures are isolated with bounded retries and
+quarantine; duplicate delivery is harmless because consumers are idempotent.
 """
 
 from __future__ import annotations
 
+import os
+import socket
 import uuid
+from datetime import UTC, datetime, timedelta
 
-from rosalind_contracts import EventEnvelope, EventType, build_event, encode_event
+from rosalind_contracts import (
+    ContractError,
+    EventEnvelope,
+    EventType,
+    build_event,
+    encode_event,
+)
 
 from rosalind_content_processing.application.ports.extraction import (
     ContentUnitOfWork,
@@ -20,22 +30,69 @@ _MAX_ERROR_CHARS = 500
 
 
 class OutboxRelay:
-    def __init__(self, publisher: EventPublisher) -> None:
+    def __init__(
+        self,
+        publisher: EventPublisher,
+        *,
+        max_attempts: int = 10,
+        retry_base_seconds: float = 5.0,
+        retry_max_seconds: float = 3600.0,
+        lease_seconds: float = 120.0,
+        worker_id: str | None = None,
+    ) -> None:
         self._publisher = publisher
+        self._max_attempts = max(1, max_attempts)
+        self._retry_base_seconds = max(0.0, retry_base_seconds)
+        self._retry_max_seconds = max(0.0, retry_max_seconds)
+        self._lease_seconds = max(1.0, lease_seconds)
+        self._worker_id = worker_id or (
+            f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+        )
 
     async def relay(self, uow: ContentUnitOfWork, *, limit: int = 100) -> int:
         published = 0
-        for event in uow.outbox.list_pending(limit):
+        events = uow.outbox.claim_batch(
+            worker_id=self._worker_id,
+            limit=limit,
+            lease_seconds=self._lease_seconds,
+        )
+        for event in events:
             try:
                 envelope = encode_event(self._build_envelope(event))
+            except (ContractError, ValueError) as exc:
+                uow.outbox.quarantine(
+                    event.id, error_code="invalid_event", error=_safe_error(exc)
+                )
+                continue
+            try:
                 await self._publisher.publish(envelope)
             except Exception as exc:  # noqa: BLE001 - isolate per-event failures
-                uow.outbox.mark_failed(event.id, str(exc)[:_MAX_ERROR_CHARS])
+                self._record_failure(uow, event, exc)
                 continue
             uow.outbox.mark_published(event.id)
             published += 1
         uow.commit()
         return published
+
+    def _record_failure(
+        self, uow: ContentUnitOfWork, event: OutboxRecord, exc: Exception
+    ) -> None:
+        attempt = event.attempt_count + 1
+        if attempt >= self._max_attempts:
+            uow.outbox.quarantine(
+                event.id, error_code="max_attempts", error=_safe_error(exc)
+            )
+            return
+        uow.outbox.release(
+            event.id,
+            error_code="publish_failed",
+            error=_safe_error(exc),
+            retry_at=datetime.now(UTC) + self._backoff(attempt),
+        )
+
+    def _backoff(self, attempt: int) -> timedelta:
+        delay = self._retry_base_seconds * (2 ** max(0, attempt - 1))
+        return timedelta(seconds=min(delay, self._retry_max_seconds))
 
     def _build_envelope(self, event: OutboxRecord) -> EventEnvelope:
         payload = dict(event.payload)
@@ -58,3 +115,7 @@ def _pop_uuid(payload: dict[str, object], key: str) -> uuid.UUID | None:
     if value is None:
         return None
     return uuid.UUID(str(value))
+
+
+def _safe_error(exc: Exception) -> str:
+    return str(exc)[:_MAX_ERROR_CHARS]

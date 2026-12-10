@@ -9,6 +9,8 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ProgrammingError
 
 from rosalind_control_plane.adapters.outbound.control_environments import (
     ControlEnvironmentResolver,
@@ -25,8 +27,12 @@ from rosalind_control_plane.adapters.outbound.environment_migration import (
 from rosalind_control_plane.adapters.outbound.executor_applier import (
     ExecutorMigrationApplier,
 )
+from rosalind_control_plane.adapters.outbound.file_secrets import FileSecretStore
 from rosalind_control_plane.adapters.outbound.postgres_admin import (
     PostgresDatabaseAdmin,
+)
+from rosalind_control_plane.adapters.outbound.service_credentials import (
+    ServiceRoleCredentialProvisioner,
 )
 from rosalind_control_plane.application.ports.provisioning import (
     MigrationApplier,
@@ -70,15 +76,18 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.create_table(
-        "widgets",
-        sa.Column("id", sa.Integer(), primary_key=True),
-        schema="source",
-    )
+    for schema in ("source", "content", "indexing"):
+        op.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+        op.create_table(
+            "widgets",
+            sa.Column("id", sa.Integer(), primary_key=True),
+            schema=schema,
+        )
 
 
 def downgrade() -> None:
-    op.drop_table("widgets", schema="source")
+    for schema in ("source", "content", "indexing"):
+        op.drop_table("widgets", schema=schema)
 """
 
 
@@ -124,7 +133,12 @@ def _write_source_environment(root: Path) -> None:
     (env_dir / "versions" / "0001_init.py").write_text(_VERSION_PY, encoding="utf-8")
 
 
-def _service(url: str, applier: MigrationApplier) -> ProvisioningService:
+def _service(
+    url: str,
+    applier: MigrationApplier,
+    *,
+    service_roles: ServiceRoleCredentialProvisioner | None = None,
+) -> ProvisioningService:
     return ProvisioningService(
         database_admin=PostgresDatabaseAdmin(url),
         registry=ControlEnvironmentRegistry(url),
@@ -134,6 +148,7 @@ def _service(url: str, applier: MigrationApplier) -> ProvisioningService:
         postgres_cluster_id="cluster-a",
         region=None,
         credentials_secret_ref="secret/env",
+        service_roles=service_roles,
     )
 
 
@@ -204,3 +219,113 @@ def test_provision_failure_marks_unavailable(tmp_path: Path) -> None:
             ).scalar_one()
         engine.dispose()
         assert status == "unavailable"
+
+
+def _role_url(base_url: str, role: str, password: str, database: str) -> str:
+    return (
+        make_url(base_url)
+        .set(username=role, password=password, database=database)
+        .render_as_string(hide_password=False)
+    )
+
+
+def test_provision_creates_least_privilege_service_roles(tmp_path: Path) -> None:
+    from testcontainers.community.postgres import PostgresContainer
+
+    root = tmp_path / "migrations"
+    _write_source_environment(root)
+    catalog = DirectoryEnvironmentCatalog(root)
+    secret_root = tmp_path / "secrets"
+
+    with PostgresContainer("postgres:16", driver="psycopg") as postgres:
+        url = postgres.get_connection_url()
+        _apply_control_migrations(url)
+        admin = PostgresDatabaseAdmin(url)
+        registry = ControlEnvironmentRegistry(url)
+        resolver = ControlEnvironmentResolver(
+            control_database_url=url, admin_database_url=url
+        )
+        executor = EnvironmentMigrationExecutor(
+            resolver=resolver, catalog=catalog, lock_timeout_seconds=5
+        )
+        applier = ExecutorMigrationApplier(
+            executor=executor,
+            release_id="0.1.0",
+            components=[
+                ManifestComponent(
+                    name="source",
+                    migration_environment="source",
+                    target_revision="0001",
+                    depends_on=(),
+                )
+            ],
+        )
+        secrets = FileSecretStore(secret_root)
+        provisioner = ServiceRoleCredentialProvisioner(
+            database_admin=admin, registry=registry, secrets=secrets
+        )
+        service = _service(url, applier, service_roles=provisioner)
+
+        environment_id = service.provision(name="rolesprov")
+        database_name = "rosalind_env_rolesprov"
+
+        engine = create_engine(url)
+        with engine.connect() as connection:
+            rows = (
+                connection.execute(
+                    text(
+                        "SELECT service, role_name, secret_ref "
+                        "FROM control.environment_service_credentials "
+                        "WHERE environment_id = :environment_id"
+                    ),
+                    {"environment_id": environment_id},
+                )
+                .mappings()
+                .all()
+            )
+        engine.dispose()
+        credentials = {
+            row["service"]: (row["role_name"], row["secret_ref"]) for row in rows
+        }
+        assert set(credentials) == {
+            "source_integration",
+            "content_processing",
+            "indexing",
+            "reconciliation",
+        }
+
+        source_role, source_ref = credentials["source_integration"]
+        source_url = _role_url(url, source_role, secrets.get(source_ref), database_name)
+        engine = create_engine(source_url)
+        with engine.begin() as connection:
+            connection.execute(text("INSERT INTO source.widgets (id) VALUES (1)"))
+        engine.dispose()
+
+        content_role, content_ref = credentials["content_processing"]
+        content_url = _role_url(
+            url, content_role, secrets.get(content_ref), database_name
+        )
+        engine = create_engine(content_url)
+        with engine.connect() as connection:
+            assert (
+                connection.execute(text("SELECT count(*) FROM source.widgets")).scalar()
+                == 1
+            )
+        with pytest.raises(ProgrammingError):
+            with engine.begin() as connection:
+                connection.execute(text("INSERT INTO source.widgets (id) VALUES (2)"))
+        engine.dispose()
+
+        index_role, index_ref = credentials["indexing"]
+        assert secrets.get(index_ref) != secrets.get(source_ref)
+        index_url = _role_url(url, index_role, secrets.get(index_ref), database_name)
+        engine = create_engine(index_url)
+        with engine.connect() as connection:
+            assert (
+                connection.execute(text("SELECT count(*) FROM source.widgets")).scalar()
+                == 1
+            )
+        with pytest.raises(ProgrammingError):
+            with engine.begin() as connection:
+                connection.execute(text("INSERT INTO source.widgets (id) VALUES (3)"))
+        engine.dispose()

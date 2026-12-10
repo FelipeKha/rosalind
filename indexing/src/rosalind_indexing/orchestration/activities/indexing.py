@@ -295,5 +295,12 @@ async def dispatch_indexing_outbox(request: DispatchOutboxInput) -> int:
         task_queue=settings.temporal_task_queue,
         workflow_types={},
     )
+    relay = OutboxRelay(
+        publisher,
+        max_attempts=settings.outbox_max_attempts,
+        retry_base_seconds=settings.outbox_retry_base_seconds,
+        retry_max_seconds=settings.outbox_retry_max_seconds,
+        lease_seconds=settings.outbox_lease_seconds,
+    )
     with IndexingUnitOfWork(factory) as unit:
-        return await OutboxRelay(publisher).relay(unit)
+        return await relay.relay(unit, limit=settings.outbox_batch_limit)

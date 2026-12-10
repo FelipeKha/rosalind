@@ -27,6 +27,7 @@ from rosalind_identity.domain.models import (
     AccountStatus,
     ResolvedEnvironment,
     ResolvedMailEnvironment,
+    ServiceCredential,
 )
 
 __all__ = [
@@ -64,6 +65,11 @@ _SELECT_DEFAULT_ENVIRONMENT = text(
     "FROM control.environments "
     "WHERE user_id = :account_id AND status = 'active' "
     "ORDER BY created_at LIMIT 1"
+)
+_SELECT_SERVICE_CREDENTIAL = text(
+    "SELECT role_name, secret_ref "
+    "FROM control.environment_service_credentials "
+    "WHERE environment_id = :environment_id AND service = :service"
 )
 _SELECT_MAIL_ENVIRONMENT = text(
     "SELECT environment_id, status, private_endpoint "
@@ -206,6 +212,26 @@ class ControlEnvironmentRepository:
             deployment_type=str(row["deployment_type"]),
             database_locator=str(row["database_name"]),
             secret_ref=str(row["credentials_secret_ref"]),
+        )
+
+    def resolve_service_credential(
+        self, environment_id: uuid.UUID, service: str
+    ) -> ServiceCredential | None:
+        """Return the least-privilege role for a service, if provisioned."""
+        with self._engine.connect() as connection:
+            row = (
+                connection.execute(
+                    _SELECT_SERVICE_CREDENTIAL,
+                    {"environment_id": environment_id, "service": service},
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            return None
+        return ServiceCredential(
+            role_name=str(row["role_name"]),
+            secret_ref=str(row["secret_ref"]),
         )
 
     def _by_id(self, environment_id: uuid.UUID) -> dict[str, object] | None:

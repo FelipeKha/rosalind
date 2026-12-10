@@ -17,6 +17,7 @@ from rosalind_identity import EnvironmentNotFoundError as SharedEnvironmentNotFo
 from rosalind_identity.adapters.outbound.control_postgres import (
     ControlEnvironmentRepository,
 )
+from rosalind_identity.ports import SecretProvider
 from sqlalchemy.engine import Engine, make_url
 
 from rosalind_source_integration.application.ports.environments import (
@@ -42,6 +43,9 @@ class ControlEnvironmentResolver:
         object_prefix_template: str = settings.environment_object_prefix_template,
         secret_namespace_template: str = settings.secret_namespace_template,
         engine: Engine | None = None,
+        credential_mode: str = "admin",
+        service: str = "source_integration",
+        secret_provider: SecretProvider | None = None,
     ) -> None:
         self._repository = ControlEnvironmentRepository(
             control_database_url=control_database_url,
@@ -50,6 +54,9 @@ class ControlEnvironmentResolver:
         self._admin_url = make_url(admin_database_url)
         self._object_prefix_template = object_prefix_template
         self._secret_namespace_template = secret_namespace_template
+        self._credential_mode = credential_mode
+        self._service = service
+        self._secret_provider = secret_provider
 
     def resolve(self, environment_id: uuid.UUID) -> DataEnvironment:
         try:
@@ -59,9 +66,24 @@ class ControlEnvironmentResolver:
         except SharedEnvironmentNotActive as exc:
             raise EnvironmentNotActiveError(str(environment_id)) from exc
 
-        database_url = self._admin_url.set(database=database_name).render_as_string(
-            hide_password=False
-        )
+        if self._credential_mode == "service":
+            credential = self._repository.resolve_service_credential(
+                environment_id, self._service
+            )
+            if credential is None or self._secret_provider is None:
+                raise EnvironmentNotActiveError(
+                    f"no {self._service} credential for {environment_id}"
+                )
+            password = self._secret_provider.get_secret(credential.secret_ref)
+            database_url = self._admin_url.set(
+                database=database_name,
+                username=credential.role_name,
+                password=password,
+            ).render_as_string(hide_password=False)
+        else:
+            database_url = self._admin_url.set(database=database_name).render_as_string(
+                hide_password=False
+            )
         return DataEnvironment(
             id=environment_id,
             name=database_name,

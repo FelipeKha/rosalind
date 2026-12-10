@@ -47,6 +47,16 @@ CREATE TABLE control.environments (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE TABLE control.environment_service_credentials (
+    environment_id UUID NOT NULL
+        REFERENCES control.environments(environment_id) ON DELETE CASCADE,
+    service TEXT NOT NULL,
+    role_name TEXT NOT NULL,
+    secret_ref TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    rotated_at TIMESTAMPTZ,
+    PRIMARY KEY (environment_id, service)
+);
 """
 
 
@@ -189,6 +199,29 @@ def test_environment_ownership_and_status(control_url: str) -> None:
 
     with pytest.raises(EnvironmentNotFoundError):
         environments.resolve_for_account(account.account_id, uuid.uuid4())
+
+
+def test_service_credential_resolution(control_url: str) -> None:
+    environment_id = uuid.uuid4()
+    _insert_environment(control_url, environment_id, account_id=None)
+    engine = create_engine(control_url)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO control.environment_service_credentials "
+                "(environment_id, service, role_name, secret_ref) VALUES "
+                "(:id, 'indexing', 'r_env_indexing', 'env/x/indexing')"
+            ),
+            {"id": environment_id},
+        )
+    engine.dispose()
+
+    environments = ControlEnvironmentRepository(control_database_url=control_url)
+    credential = environments.resolve_service_credential(environment_id, "indexing")
+    assert credential is not None
+    assert credential.role_name == "r_env_indexing"
+    assert credential.secret_ref == "env/x/indexing"
+    assert environments.resolve_service_credential(environment_id, "source") is None
 
 
 def test_active_database_rechecks_status(control_url: str) -> None:

@@ -15,6 +15,9 @@ from rosalind_control_plane.adapters.outbound.control_mail_environments import (
 from rosalind_control_plane.adapters.outbound.control_mail_relay import (
     ControlMailRelayCredentials,
 )
+from rosalind_control_plane.adapters.outbound.control_registry import (
+    ControlEnvironmentRegistry,
+)
 from rosalind_control_plane.adapters.outbound.docker_runtime import (
     DockerRuntimeProvisioner,
 )
@@ -25,7 +28,13 @@ from rosalind_control_plane.adapters.outbound.file_secrets import FileSecretStor
 from rosalind_control_plane.adapters.outbound.mail_persistence import (
     PostgresS3MailPersistenceProvisioner,
 )
+from rosalind_control_plane.adapters.outbound.postgres_admin import (
+    PostgresDatabaseAdmin,
+)
 from rosalind_control_plane.adapters.outbound.s3_admin import S3BucketAdmin
+from rosalind_control_plane.adapters.outbound.service_credentials import (
+    ServiceRoleCredentialProvisioner,
+)
 from rosalind_control_plane.adapters.outbound.stalwart_plan import (
     StalwartPlanRenderer,
 )
@@ -34,7 +43,24 @@ from rosalind_control_plane.application.services.mail_provisioning import (
 )
 from rosalind_control_plane.config import Settings, settings
 
-__all__ = ["build_mail_provisioning_service"]
+__all__ = [
+    "build_mail_provisioning_service",
+    "build_service_role_provisioner",
+]
+
+
+def build_service_role_provisioner(
+    config: Settings | None = None,
+) -> ServiceRoleCredentialProvisioner:
+    """Wire least-privilege per-service database roles for an environment."""
+    config = config or settings
+    admin = PostgresDatabaseAdmin(config.database_admin_url)
+    registry = ControlEnvironmentRegistry(config.control_database_url)
+    return ServiceRoleCredentialProvisioner(
+        database_admin=admin,
+        registry=registry,
+        secrets=FileSecretStore(Path(config.secret_root)),
+    )
 
 
 def build_mail_provisioning_service(

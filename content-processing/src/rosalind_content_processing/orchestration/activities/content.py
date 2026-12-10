@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Mapping
 
 from rosalind_contracts import EventType
 from temporalio import activity
@@ -161,6 +162,17 @@ def purge_email_content(request: PurgeEmailInput) -> None:
         )
 
 
+def _index_workflow_id(event: Mapping[str, object], workflow_type: str) -> str:
+    """Derive a content-generation-stable id for idempotent dispatch."""
+    payload = event.get("payload")
+    payload = payload if isinstance(payload, dict) else {}
+    generation = payload.get("source_generation")
+    source_account_id = event.get("source_account_id")
+    resource_id = event.get("resource_id")
+    content_id = payload.get("extracted_content_id")
+    return f"index-content:{source_account_id}:{resource_id}:{generation}:{content_id}"
+
+
 @activity.defn
 async def dispatch_content_outbox(request: DispatchOutboxInput) -> int:
     environment = _resolve(request.environment_id)
@@ -176,6 +188,14 @@ async def dispatch_content_outbox(request: DispatchOutboxInput) -> int:
                 settings.delete_indexed_resource_workflow_type
             ),
         },
+        workflow_id_builder=_index_workflow_id,
+    )
+    relay = OutboxRelay(
+        publisher,
+        max_attempts=settings.outbox_max_attempts,
+        retry_base_seconds=settings.outbox_retry_base_seconds,
+        retry_max_seconds=settings.outbox_retry_max_seconds,
+        lease_seconds=settings.outbox_lease_seconds,
     )
     with ContentUnitOfWork(factory) as unit:
-        return await OutboxRelay(publisher).relay(unit)
+        return await relay.relay(unit, limit=settings.outbox_batch_limit)
