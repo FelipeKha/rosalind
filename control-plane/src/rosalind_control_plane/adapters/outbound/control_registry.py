@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
@@ -85,6 +85,15 @@ class ControlEnvironmentRegistry:
                 row.role_name = role_name
                 row.secret_ref = secret_ref
             session.commit()
+
+    def list_service_role_names(self, environment_id: uuid.UUID) -> tuple[str, ...]:
+        with Session(self._engine) as session:
+            rows = session.execute(
+                select(EnvironmentServiceCredential.role_name).where(
+                    EnvironmentServiceCredential.environment_id == environment_id
+                )
+            ).scalars()
+            return tuple(rows)
 
     def register_source_credential(
         self,

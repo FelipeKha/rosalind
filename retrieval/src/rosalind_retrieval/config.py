@@ -26,6 +26,17 @@ class Settings(BaseSettings):
     keycloak_realm: str = "rosalind"
     keycloak_audience: str = "rosalind"
 
+    # Internal (MCP -> retrieval) authentication. The MCP workload presents a
+    # Keycloak workload token and a short-lived signed context assertion.
+    internal_auth_enabled: bool = True
+    internal_issuer: str = "rosalind-mcp"
+    internal_audience: str = "rosalind-retrieval"
+    internal_public_key_path: str = ""
+    internal_leeway_seconds: int = 30
+    internal_max_ttl_seconds: int = 120
+    workload_audience: str = "rosalind-retrieval"
+    enforce_connector_grant: bool = True
+
     # Control plane and per-user data environments.
     control_database_url: str = (
         "postgresql+psycopg://rosalind:rosalind@localhost:5432/rosalind_control"
@@ -33,6 +44,16 @@ class Settings(BaseSettings):
     database_admin_url: str = (
         "postgresql+psycopg://rosalind:rosalind@localhost:5432/postgres"
     )
+    # ``admin`` substitutes the database name into the admin URL (local-dev
+    # only). ``service`` resolves the per-environment ``retrieval`` role and
+    # password from the control registry and secret store.
+    database_credential_mode: str = "admin"
+    database_host: str = "localhost"
+    database_port: int = 5432
+    database_sslmode: str = "prefer"
+    secret_root: str = ""
+    connect_timeout_seconds: int = 5
+    statement_timeout_ms: int = 10000
     default_timezone: str = "UTC"
 
     # Retrieval budgets. Configuration, never agent input.
@@ -47,6 +68,7 @@ class Settings(BaseSettings):
     max_chunks_per_item: int = 2
     snippet_max_chars: int = 800
     max_query_chars: int = 2000
+    get_email_max_chars: int = 20000
 
     # Optional cross-encoder reranking. Empty ``reranker`` disables it.
     reranker: str = ""
@@ -90,6 +112,16 @@ class Settings(BaseSettings):
             raise ValueError("rerank_k cannot be smaller than window_k")
         if self.reranker and self.rerank_max_input_tokens <= 0:
             raise ValueError("rerank_max_input_tokens must be positive")
+        if self.get_email_max_chars <= 0:
+            raise ValueError("get_email_max_chars must be positive")
+        if self.statement_timeout_ms <= 0:
+            raise ValueError("statement_timeout_ms must be positive")
+        if self.database_credential_mode not in ("admin", "service"):
+            raise ValueError("database_credential_mode must be admin or service")
+        if self.internal_auth_enabled and not self.internal_issuer:
+            raise ValueError("internal_issuer must be set")
+        if self.internal_auth_enabled and not self.internal_audience:
+            raise ValueError("internal_audience must be set")
 
 
 settings = Settings()

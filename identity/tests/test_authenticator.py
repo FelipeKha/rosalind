@@ -49,6 +49,9 @@ class FakeAccounts:
     def get(self, issuer: str, subject: str) -> Account | None:
         return self._account
 
+    def resolve_by_mail_address(self, mail_address: str) -> Account | None:
+        return None
+
 
 class FakeEnvironments:
     def __init__(self, environment: ResolvedEnvironment | None) -> None:

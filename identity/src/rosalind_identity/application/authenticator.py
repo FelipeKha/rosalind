@@ -79,6 +79,7 @@ class Authenticator:
             client_id=verified.client_id,
             scopes=verified.scopes,
             mail_address=mail_address,
+            session_id=verified.session_id,
         )
 
     def resolve_environment(

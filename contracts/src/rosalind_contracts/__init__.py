@@ -7,6 +7,15 @@ for the event wire format and the cross-service column contracts.
 
 from __future__ import annotations
 
+from rosalind_contracts.connector import (
+    CONNECTOR_SCOPES,
+    INTERNAL_CONTEXT_HEADER,
+    INTERNAL_CONTEXT_VERSION,
+    SCOPE_EMAIL_READ,
+    SCOPE_EMAIL_SEARCH,
+    InternalContext,
+    has_scope,
+)
 from rosalind_contracts.events import (
     EVENT_PAYLOAD_DECODERS,
     SUPPORTED_EVENT_VERSIONS,
@@ -84,6 +93,7 @@ from rosalind_contracts.versions import (
 
 __all__ = [
     "CAPTURED_STATUS",
+    "CONNECTOR_SCOPES",
     "CONTENT_SCHEMA",
     "CONTRACT_VERSION",
     "ENVIRONMENT_COLUMNS",
@@ -95,9 +105,13 @@ __all__ = [
     "INDEXING_EMBEDDING_PROFILE_COLUMNS",
     "INDEXING_EXTRACTED_CONTENT_COLUMNS",
     "INDEXING_SOURCE_EMAIL_COLUMNS",
+    "INTERNAL_CONTEXT_HEADER",
+    "INTERNAL_CONTEXT_VERSION",
     "PROCESSABLE_SOURCE_STATUSES",
     "RETRIEVAL_API_VERSION",
     "SEARCH_MODES",
+    "SCOPE_EMAIL_READ",
+    "SCOPE_EMAIL_SEARCH",
     "SOURCE_EMAILS_READ_COLUMNS",
     "SOURCE_EMAILS_RETRIEVAL_COLUMNS",
     "SOURCE_EMAILS_TABLE",
@@ -119,6 +133,7 @@ __all__ = [
     "IndexableContentRef",
     "IndexingCompleted",
     "IndexingSourceEmailRef",
+    "InternalContext",
     "MailboxMembershipChanged",
     "MetadataChanged",
     "RawCaptured",
@@ -133,6 +148,7 @@ __all__ = [
     "decode_event",
     "decode_payload",
     "encode_event",
+    "has_scope",
     "missing_attachment_columns",
     "missing_environment_columns",
     "missing_extracted_content_columns",

@@ -47,6 +47,9 @@ class FakeAccounts:
     def resolve(self, issuer: str, subject: str) -> uuid.UUID:
         return ACCOUNT_ID
 
+    def resolve_by_mail_address(self, mail_address: str) -> Account | None:
+        return None
+
 
 class FakeEnvironments:
     def resolve_for_account(

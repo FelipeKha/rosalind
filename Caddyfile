@@ -11,7 +11,7 @@ http://127.0.0.1 {
 
 # Plain HTTP only redirects to HTTPS. Web Crypto (used by the Keycloak adapter)
 # requires a secure context, so app.rosalind.test must be HTTPS.
-http://rosalind.test, http://app.rosalind.test, http://auth.rosalind.test, http://mail.rosalind.test, http://jmap.rosalind.test {
+http://rosalind.test, http://app.rosalind.test, http://auth.rosalind.test, http://mail.rosalind.test, http://jmap.rosalind.test, http://mcp.rosalind.test {
 	redir https://{host}{uri} permanent
 }
 
@@ -56,4 +56,10 @@ https://mail.rosalind.test {
 https://jmap.rosalind.test {
 	tls /certs/rosalind.test+1.pem /certs/rosalind.test+1-key.pem
 	reverse_proxy rosalind-jmap-gateway:8088
+}
+
+# Remote MCP connector (runs on the host in development).
+https://mcp.rosalind.test {
+	tls /certs/rosalind.test+1.pem /certs/rosalind.test+1-key.pem
+	reverse_proxy host.docker.internal:8004
 }

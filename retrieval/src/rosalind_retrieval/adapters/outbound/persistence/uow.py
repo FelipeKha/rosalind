@@ -23,6 +23,7 @@ from rosalind_retrieval.application.ports import (
     ListResult,
     RetrievalHit,
 )
+from rosalind_retrieval.domain.email import EmailAttachment, EmailContent
 from rosalind_retrieval.domain.search import ResolvedFilters, SortOrder
 
 __all__ = ["SqlRetrievalUnitOfWork", "SqlUnitOfWorkFactory"]
@@ -44,6 +45,33 @@ _RESOLVE_THREAD_SQL = text(
     "AND source_account_id = ANY(CAST(:scope AS uuid[])) "
     "AND source_status IN ('active', 'trashed') "
     "AND deleted_at IS NULL"
+)
+_SELECT_EMAIL_SQL = text(
+    "SELECT id, source_account_id, source_generation, source_thread_id, "
+    "subject, sent_at, participants "
+    "FROM source.emails "
+    "WHERE id = :resource_id "
+    "AND source_account_id = ANY(CAST(:scope AS uuid[])) "
+    "AND source_status IN ('active', 'trashed') "
+    "AND deleted_at IS NULL"
+)
+_SELECT_EMAIL_BODY_SQL = text(
+    "SELECT normalised_text, raw_text "
+    "FROM content.extracted_contents "
+    "WHERE resource_id = :resource_id "
+    "AND source_generation = :source_generation "
+    "AND is_active = true "
+    "AND content_kind = 'email_body' "
+    "AND attachment_id IS NULL "
+    "ORDER BY created_at DESC "
+    "LIMIT 1"
+)
+_SELECT_ATTACHMENTS_SQL = text(
+    "SELECT filename, detected_mime, size_bytes, extraction_status "
+    "FROM content.attachments "
+    "WHERE resource_id = :resource_id "
+    "AND source_generation = :source_generation "
+    "ORDER BY part_index"
 )
 
 _LEGACY_JOINS = (
@@ -158,9 +186,39 @@ def _meta(row: dict[str, object]) -> EvidenceMeta:
     )
 
 
+def _participants(value: object) -> tuple[tuple[str, str], ...]:
+    if not isinstance(value, (list, tuple)):
+        return ()
+    parsed: list[tuple[str, str]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role")
+        address = item.get("address")
+        if isinstance(role, str) and isinstance(address, str) and address:
+            parsed.append((role, address))
+    return tuple(parsed)
+
+
+def _sender(participants: tuple[tuple[str, str], ...]) -> str:
+    for role, address in participants:
+        if role in ("sender", "from"):
+            return address
+    return ""
+
+
+def _recipients(participants: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
+    return tuple(
+        address for role, address in participants if role in ("to", "cc", "bcc")
+    )
+
+
 class SqlRetrievalUnitOfWork:
     def __init__(self, session: Session) -> None:
         self._session = session
+        # Fail closed: every query runs in a read-only transaction. The
+        # statement timeout is configured on the engine connection.
+        self._session.execute(text("SET TRANSACTION READ ONLY"))
 
     def __enter__(self) -> SqlRetrievalUnitOfWork:
         return self
@@ -377,6 +435,94 @@ class SqlRetrievalUnitOfWork:
             meta = _meta(dict(row))
             result[meta.chunk_id] = meta
         return result
+
+    def get_email(
+        self,
+        *,
+        resource_id: uuid.UUID,
+        source_account_ids: frozenset[uuid.UUID],
+        max_chars: int,
+    ) -> EmailContent | None:
+        params = {
+            "resource_id": resource_id,
+            "scope": [str(item) for item in source_account_ids],
+        }
+        row = self._session.execute(_SELECT_EMAIL_SQL, params).mappings().first()
+        if row is None:
+            return None
+        source_generation = _int(row["source_generation"])
+        body_row = (
+            self._session.execute(
+                _SELECT_EMAIL_BODY_SQL,
+                {
+                    "resource_id": resource_id,
+                    "source_generation": source_generation,
+                },
+            )
+            .mappings()
+            .first()
+        )
+        body_text = ""
+        warnings: list[str] = []
+        if body_row is not None:
+            selected = body_row.get("normalised_text") or body_row.get("raw_text")
+            if isinstance(selected, str):
+                body_text = selected
+        if not body_text:
+            warnings.append("content_unavailable")
+        truncated = len(body_text) > max_chars
+        if truncated:
+            body_text = body_text[:max_chars]
+
+        attachment_rows = (
+            self._session.execute(
+                _SELECT_ATTACHMENTS_SQL,
+                {
+                    "resource_id": resource_id,
+                    "source_generation": source_generation,
+                },
+            )
+            .mappings()
+            .all()
+        )
+        participants = _participants(row.get("participants"))
+        return EmailContent(
+            resource_id=_uuid(row["id"]),
+            thread_id=(
+                str(row["source_thread_id"])
+                if row.get("source_thread_id") is not None
+                else None
+            ),
+            source_account_id=_uuid(row["source_account_id"]),
+            subject=(str(row["subject"]) if row.get("subject") is not None else None),
+            sender=_sender(participants),
+            recipients=_recipients(participants),
+            sent_at=_datetime(row.get("sent_at")),
+            body_text=body_text,
+            truncated=truncated,
+            attachments=tuple(
+                EmailAttachment(
+                    filename=(
+                        str(item["filename"])
+                        if item.get("filename") is not None
+                        else None
+                    ),
+                    mime_type=(
+                        str(item["detected_mime"])
+                        if item.get("detected_mime") is not None
+                        else None
+                    ),
+                    size_bytes=(
+                        _int(item["size_bytes"])
+                        if item.get("size_bytes") is not None
+                        else None
+                    ),
+                    extraction_status=str(item.get("extraction_status") or ""),
+                )
+                for item in attachment_rows
+            ),
+            warnings=tuple(warnings),
+        )
 
 
 class _SessionProvider(Protocol):

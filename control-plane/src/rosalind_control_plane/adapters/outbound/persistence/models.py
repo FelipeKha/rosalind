@@ -22,6 +22,7 @@ from sqlalchemy import (
     Uuid,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from rosalind_control_plane.adapters.outbound.persistence.base import (
@@ -45,6 +46,7 @@ _SERVICE_ROLES = (
     "source_integration",
     "content_processing",
     "indexing",
+    "retrieval",
     "reconciliation",
     "schema_migrator",
 )
@@ -67,6 +69,7 @@ _MAIL_ENVIRONMENT_STATUSES = (
     "failed",
 )
 _RUNTIME_TYPES = ("docker",)
+_CONNECTOR_GRANT_STATUSES = ("pending", "active", "revoked", "expired")
 
 
 def _in_check(column: str, values: tuple[str, ...], name: str) -> CheckConstraint:
@@ -228,6 +231,52 @@ class SourceCredential(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+
+class ConnectorGrant(Base):
+    """One user-authorized external AI client connection.
+
+    Stores owner, OAuth client, connection id, consented scopes and lifecycle
+    state. It never stores access tokens, refresh tokens, secrets or content.
+    """
+
+    __tablename__ = "connector_grants"
+    __table_args__ = (
+        _in_check(
+            "status",
+            _CONNECTOR_GRANT_STATUSES,
+            "ck_connector_grants_status",
+        ),
+        Index("ix_connector_grants_account", "account_id"),
+        Index("ix_connector_grants_account_status", "account_id", "status"),
+        {"schema": SCHEMA},
+    )
+
+    connection_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, primary_key=True, default=uuid.uuid4
+    )
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey(f"{SCHEMA}.accounts.account_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    keycloak_subject: Mapped[str] = mapped_column(Text, nullable=False)
+    oauth_client_id: Mapped[str] = mapped_column(Text, nullable=False)
+    client_display_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    granted_scopes: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="active", server_default="active"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    last_used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    revocation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class MigrationRelease(Base):

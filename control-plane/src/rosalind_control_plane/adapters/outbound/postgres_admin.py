@@ -16,6 +16,11 @@ _IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]*$")
 _ALLOWED_PRIVILEGES = frozenset(
     {"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"}
 )
+_WRITE_PRIVILEGES = frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"})
+
+
+def _is_writable(privileges: Sequence[str]) -> bool:
+    return bool(_WRITE_PRIVILEGES.intersection(privileges))
 
 
 class PostgresDatabaseAdmin:
@@ -96,6 +101,9 @@ class PostgresDatabaseAdmin:
         engine = create_engine(database_url, isolation_level="AUTOCOMMIT")
         try:
             with engine.connect() as connection:
+                connection.execute(
+                    text(f'GRANT CONNECT ON DATABASE "{database_name}" TO "{name}"')
+                )
                 for schema, privileges in grants.items():
                     connection.execute(
                         text(f'GRANT USAGE ON SCHEMA "{schema}" TO "{name}"')
@@ -114,17 +122,45 @@ class PostgresDatabaseAdmin:
                                 f'GRANT {grant} ON TABLES TO "{name}"'
                             )
                         )
-                    connection.execute(
-                        text(
-                            f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA "
-                            f'"{schema}" TO "{name}"'
+                    if _is_writable(privileges):
+                        connection.execute(
+                            text(
+                                f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA "
+                                f'"{schema}" TO "{name}"'
+                            )
                         )
-                    )
-                    connection.execute(
-                        text(
-                            f'ALTER DEFAULT PRIVILEGES IN SCHEMA "{schema}" '
-                            f'GRANT USAGE, SELECT ON SEQUENCES TO "{name}"'
+                        connection.execute(
+                            text(
+                                f'ALTER DEFAULT PRIVILEGES IN SCHEMA "{schema}" '
+                                f'GRANT USAGE, SELECT ON SEQUENCES TO "{name}"'
+                            )
                         )
+        finally:
+            engine.dispose()
+
+    def configure_database_connect(
+        self, *, database_name: str, roles: Sequence[str]
+    ) -> None:
+        """Restrict CONNECT on a database to the supplied roles.
+
+        PostgreSQL grants CONNECT to ``PUBLIC`` by default, so a cluster-wide
+        login role could otherwise reach every tenant database. Revoke the
+        public grant and re-grant CONNECT to exactly the roles provisioned for
+        this environment.
+        """
+        self._validate(database_name)
+        for role in roles:
+            self._validate(role)
+        database_url = self._admin_url.set(database=database_name)
+        engine = create_engine(database_url, isolation_level="AUTOCOMMIT")
+        try:
+            with engine.connect() as connection:
+                connection.execute(
+                    text(f'REVOKE CONNECT ON DATABASE "{database_name}" FROM PUBLIC')
+                )
+                for role in roles:
+                    connection.execute(
+                        text(f'GRANT CONNECT ON DATABASE "{database_name}" TO "{role}"')
                     )
         finally:
             engine.dispose()

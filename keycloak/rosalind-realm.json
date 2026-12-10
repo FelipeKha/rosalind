@@ -116,12 +116,15 @@
         "profile",
         "roles",
         "email",
-        "rosalind-audience"
+        "rosalind-mcp-audience"
       ],
       "optionalClientScopes": [
         "rag:query",
-        "retrieval:search"
-      ]
+        "retrieval:search",
+        "email:search",
+        "email:read"
+      ],
+      "consentRequired": true
     },
     {
       "clientId": "rosalind-control-api",
@@ -273,6 +276,28 @@
       "defaultClientScopes": [
         "rosalind-audience",
         "environment:read"
+      ]
+    },
+    {
+      "clientId": "rosalind-retrieval",
+      "name": "Rosalind Retrieval API",
+      "enabled": true,
+      "publicClient": false,
+      "bearerOnly": true,
+      "standardFlowEnabled": false,
+      "serviceAccountsEnabled": false
+    },
+    {
+      "clientId": "rosalind-mcp-workload",
+      "name": "Rosalind MCP Workload",
+      "enabled": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": [
+        "rosalind-retrieval-audience",
+        "retrieval:internal"
       ]
     }
   ],
@@ -827,6 +852,79 @@
         "include.in.token.scope": "true",
         "display.on.consent.screen": "false"
       }
+    },
+    {
+      "name": "email:search",
+      "description": "Search email metadata and snippets",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "email:read",
+      "description": "Read the content of an identified email",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "retrieval:internal",
+      "description": "Call the internal retrieval API as a workload",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "rosalind-mcp-audience",
+      "description": "Adds the Rosalind MCP resource audience",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "rosalind-mcp-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "rosalind-mcp",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "lightweight.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rosalind-retrieval-audience",
+      "description": "Adds the internal retrieval audience",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "rosalind-retrieval-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "rosalind-retrieval",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "lightweight.claim": "false"
+          }
+        }
+      ]
     }
   ]
 }

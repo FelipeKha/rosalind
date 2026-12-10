@@ -375,6 +375,32 @@ rag-serve:
 
 
 # ==============================================================================
+# MCP connector (compute plane)
+# ==============================================================================
+
+mcp-install:
+    cd mcp && uv sync
+
+mcp-format:
+    cd mcp && just format
+
+mcp-lint:
+    cd mcp && just lint
+
+mcp-typecheck:
+    cd mcp && just typecheck
+
+mcp-test:
+    cd mcp && just test
+
+mcp-check:
+    cd mcp && just check
+
+mcp-serve:
+    cd mcp && just serve
+
+
+# ==============================================================================
 # JMAP gateway (identity-bound routing to per-user Stalwart)
 # ==============================================================================
 
@@ -549,6 +575,7 @@ check:
     just indexing-check
     just retrieval-check
     just rag-check
+    just mcp-check
     just cli-format
     just cli-check
     just bulwark-check
@@ -569,6 +596,7 @@ ci:
     just indexing-check
     just retrieval-check
     just rag-check
+    just mcp-check
     just cli-check
     just bulwark-check
     just e2e-test

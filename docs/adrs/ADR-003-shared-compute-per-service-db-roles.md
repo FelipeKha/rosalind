@@ -38,6 +38,8 @@ used in production.
    - `source_integration`: read/write `source`;
    - `content_processing`: read `source`, read/write `content`;
    - `indexing`: read `source` and `content`, read/write `indexing`;
+   - `retrieval`: read-only `source`, `content`, and `indexing` for online
+     retrieval;
    - `reconciliation`: read-only status queries.
    Role names, grants, and default privileges are recorded in
    `control.environment_service_credentials`; plaintext passwords live only in the

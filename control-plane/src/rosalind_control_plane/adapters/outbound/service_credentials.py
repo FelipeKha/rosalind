@@ -35,6 +35,11 @@ _RUNTIME_GRANTS: dict[str, Mapping[str, Sequence[str]]] = {
         "content": ("SELECT",),
         "indexing": ("SELECT", "INSERT", "UPDATE", "DELETE"),
     },
+    "retrieval": {
+        "source": ("SELECT",),
+        "content": ("SELECT",),
+        "indexing": ("SELECT",),
+    },
     "reconciliation": {
         "source": ("SELECT",),
         "content": ("SELECT",),
@@ -56,23 +61,75 @@ class ServiceRoleCredentialProvisioner:
         self._secrets = secrets
 
     def provision(self, *, environment_id: uuid.UUID, database_name: str) -> None:
-        for service, grants in _RUNTIME_GRANTS.items():
-            role_name = _role_name(environment_id, service)
-            secret_ref = _secret_ref(environment_id, service)
-            password = _token.token_urlsafe(32)
-            self._database_admin.create_login_role(role_name, password)
-            self._database_admin.grant_service_role(
-                name=role_name,
-                database_name=database_name,
-                grants=grants,
-            )
-            self._secrets.put(secret_ref, password)
-            self._registry.register_service_credential(
+        for service in _RUNTIME_GRANTS:
+            self._provision_role(
                 environment_id=environment_id,
+                database_name=database_name,
                 service=service,
-                role_name=role_name,
-                secret_ref=secret_ref,
             )
+        self._lock_down_connect(
+            environment_id=environment_id, database_name=database_name
+        )
+
+    def provision_service(
+        self,
+        *,
+        environment_id: uuid.UUID,
+        database_name: str,
+        service: str,
+    ) -> None:
+        """Create (or rotate) one service role for an environment.
+
+        Used to backfill a newly added workload (for example online retrieval)
+        without rotating every other service role. CONNECT is then restricted
+        to every role provisioned for the environment, so existing roles keep
+        access while a cluster-wide login cannot reach other tenant databases.
+        """
+        self._provision_role(
+            environment_id=environment_id,
+            database_name=database_name,
+            service=service,
+        )
+        self._lock_down_connect(
+            environment_id=environment_id, database_name=database_name
+        )
+
+    def _provision_role(
+        self,
+        *,
+        environment_id: uuid.UUID,
+        database_name: str,
+        service: str,
+    ) -> None:
+        grants = _RUNTIME_GRANTS.get(service)
+        if grants is None:
+            raise ValueError(f"unknown service {service!r}")
+        role_name = _role_name(environment_id, service)
+        secret_ref = _secret_ref(environment_id, service)
+        password = _token.token_urlsafe(32)
+        self._database_admin.create_login_role(role_name, password)
+        self._database_admin.grant_service_role(
+            name=role_name,
+            database_name=database_name,
+            grants=grants,
+        )
+        self._secrets.put(secret_ref, password)
+        self._registry.register_service_credential(
+            environment_id=environment_id,
+            service=service,
+            role_name=role_name,
+            secret_ref=secret_ref,
+        )
+
+    def _lock_down_connect(
+        self, *, environment_id: uuid.UUID, database_name: str
+    ) -> None:
+        roles = self._registry.list_service_role_names(environment_id)
+        if not roles:
+            return
+        self._database_admin.configure_database_connect(
+            database_name=database_name, roles=roles
+        )
 
     def deprovision(self, *, environment_id: uuid.UUID) -> None:
         for service in _RUNTIME_GRANTS:

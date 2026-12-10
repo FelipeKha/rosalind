@@ -10,7 +10,7 @@ LANDING_URL="${ROSALIND_LANDING_URL:-https://rosalind.test}"
 APP_URL="${ROSALIND_APP_URL:-https://app.rosalind.test}"
 BULWARK_URL="${BULWARK_URL:-https://mail.rosalind.test}"
 GATEWAY_URL="${ROSALIND_JMAP_PUBLIC_URL:-https://jmap.rosalind.test}"
-HOSTS_LINE="127.0.0.1 rosalind.test app.rosalind.test auth.rosalind.test mail.rosalind.test jmap.rosalind.test"
+HOSTS_LINE="127.0.0.1 rosalind.test app.rosalind.test auth.rosalind.test mail.rosalind.test jmap.rosalind.test mcp.rosalind.test"
 failed=0
 
 ok() { printf 'OK   %s\n' "$1"; }

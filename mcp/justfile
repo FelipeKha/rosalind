@@ -1,0 +1,29 @@
+# Rosalind MCP Connector — task runner
+
+set dotenv-load := true
+
+default:
+    @just --list
+
+install:
+    uv sync
+
+format:
+    uv run ruff format .
+
+lint:
+    uv run ruff format --check .
+    uv run ruff check .
+
+typecheck:
+    uv run mypy .
+
+test:
+    uv run pytest
+
+check: lint typecheck test
+
+serve:
+    uv run uvicorn rosalind_mcp.adapters.inbound.http.app:app \
+        --host $${ROSALIND_MCP_HOST:-127.0.0.1} \
+        --port $${ROSALIND_MCP_PORT:-8004}

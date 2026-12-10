@@ -8,9 +8,13 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from rosalind_retrieval.adapters.inbound.http.deps import authenticate_request
-from rosalind_retrieval.adapters.inbound.http.routes import health, search
+from rosalind_retrieval.adapters.inbound.http.deps import (
+    authenticate_request,
+    require_internal_context,
+)
+from rosalind_retrieval.adapters.inbound.http.routes import health, internal, search
 from rosalind_retrieval.adapters.outbound.control.environments import (
+    EnvironmentCredentialError,
     EnvironmentNotFoundError,
 )
 from rosalind_retrieval.application.cursor import CursorError
@@ -35,6 +39,9 @@ def create_app() -> FastAPI:
     application.include_router(
         search.router, dependencies=[Depends(authenticate_request)]
     )
+    application.include_router(
+        internal.router, dependencies=[Depends(require_internal_context)]
+    )
 
     @application.exception_handler(InvalidSearchRequest)
     async def _invalid(_: Request, exc: InvalidSearchRequest) -> JSONResponse:
@@ -56,6 +63,13 @@ def create_app() -> FastAPI:
         return JSONResponse(
             status_code=403,
             content={"detail": "No active data environment for this account"},
+        )
+
+    @application.exception_handler(EnvironmentCredentialError)
+    async def _credential(_: Request, exc: EnvironmentCredentialError) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "The data environment is not available"},
         )
 
     return application

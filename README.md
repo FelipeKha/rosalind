@@ -31,6 +31,7 @@ Bulwark secrets, then starts the rest of the stack:
 | Temporal | `localhost:7233` (UI `localhost:8233`) |
 | JMAP gateway | `https://jmap.rosalind.test` |
 | Bulwark webmail | `https://mail.rosalind.test` |
+| Remote MCP connector | `https://mcp.rosalind.test` (run `just mcp-serve`) |
 
 All browser-facing origins are `*.rosalind.test` and are served through the
 local Caddy dev edge over **HTTPS** on port 443. Web Crypto (required by the
@@ -52,7 +53,7 @@ containers use it to trust `https://auth.rosalind.test`.
 Add this line to `/etc/hosts` (requires sudo), then restart your browser:
 
 ```text
-127.0.0.1 rosalind.test app.rosalind.test auth.rosalind.test mail.rosalind.test jmap.rosalind.test
+127.0.0.1 rosalind.test app.rosalind.test auth.rosalind.test mail.rosalind.test jmap.rosalind.test mcp.rosalind.test
 ```
 
 `just doctor` validates the HTTPS edge, Keycloak issuer, gateway, Bulwark,

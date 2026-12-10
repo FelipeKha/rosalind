@@ -97,6 +97,7 @@ class OIDCJWKSVerifier:
         client_id = claims.get("azp") or claims.get("client_id")
         preferred_username = claims.get("preferred_username")
         email = claims.get("email")
+        session_id = claims.get("sid") or claims.get("session_state")
         return VerifiedToken(
             issuer=str(claims["iss"]),
             subject=subject,
@@ -107,4 +108,5 @@ class OIDCJWKSVerifier:
                 preferred_username if isinstance(preferred_username, str) else None
             ),
             email=email if isinstance(email, str) else None,
+            session_id=session_id if isinstance(session_id, str) else None,
         )

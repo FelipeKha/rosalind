@@ -91,6 +91,17 @@ class SearchService:
         self._reranker = reranker
 
     def search(self, token: VerifiedToken, request: SearchRequest) -> SearchResponse:
+        account_id = self._principals.resolve(token.issuer, token.subject)
+        return self.search_for_account(account_id, request)
+
+    def search_for_account(
+        self, account_id: uuid.UUID, request: SearchRequest
+    ) -> SearchResponse:
+        """Search for an already-authorized account.
+
+        Used by the internal (MCP) path, where the account comes from a verified
+        internal context instead of a user bearer token.
+        """
         warnings: list[SearchWarning] = []
         self._validate(request, warnings)
         query = (request.query or "").strip() or None
@@ -106,7 +117,6 @@ class SearchService:
             )
         request_id = uuid.uuid4()
 
-        account_id = self._principals.resolve(token.issuer, token.subject)
         environment = self._environments.resolve(account_id)
         fingerprint = request_fingerprint(
             replace(request, query=query, keywords=keywords),

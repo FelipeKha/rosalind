@@ -75,3 +75,24 @@ class SearchResponseModel(BaseModel):
     warnings: list[WarningModel] = Field(default_factory=list)
     next_cursor: str | None = None
     total_estimate: int | None = None
+
+
+class EmailAttachmentModel(BaseModel):
+    filename: str | None = None
+    mime_type: str | None = None
+    size_bytes: int | None = None
+    extraction_status: str
+
+
+class EmailContentModel(BaseModel):
+    resource_id: uuid.UUID
+    thread_id: str | None = None
+    source_account_id: uuid.UUID
+    subject: str | None = None
+    sender: str
+    recipients: list[str] = Field(default_factory=list)
+    sent_at: datetime | None = None
+    body_text: str
+    truncated: bool
+    attachments: list[EmailAttachmentModel] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)

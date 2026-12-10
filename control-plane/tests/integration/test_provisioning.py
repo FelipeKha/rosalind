@@ -10,7 +10,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.exc import OperationalError, ProgrammingError
 
 from rosalind_control_plane.adapters.outbound.control_environments import (
     ControlEnvironmentResolver,
@@ -291,6 +291,7 @@ def test_provision_creates_least_privilege_service_roles(tmp_path: Path) -> None
             "source_integration",
             "content_processing",
             "indexing",
+            "retrieval",
             "reconciliation",
         }
 
@@ -329,3 +330,53 @@ def test_provision_creates_least_privilege_service_roles(tmp_path: Path) -> None
             with engine.begin() as connection:
                 connection.execute(text("INSERT INTO source.widgets (id) VALUES (3)"))
         engine.dispose()
+
+        retrieval_role, retrieval_ref = credentials["retrieval"]
+        assert secrets.get(retrieval_ref) not in {
+            secrets.get(source_ref),
+            secrets.get(index_ref),
+        }
+        retrieval_url = _role_url(
+            url, retrieval_role, secrets.get(retrieval_ref), database_name
+        )
+        engine = create_engine(retrieval_url)
+        with engine.connect() as connection:
+            assert (
+                connection.execute(text("SELECT count(*) FROM source.widgets")).scalar()
+                == 1
+            )
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM content.widgets")
+                ).scalar()
+                == 0
+            )
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM indexing.widgets")
+                ).scalar()
+                == 0
+            )
+        for statement in (
+            "INSERT INTO source.widgets (id) VALUES (4)",
+            "UPDATE source.widgets SET id = 10",
+            "DELETE FROM source.widgets",
+            "CREATE TABLE source.forbidden (id int)",
+        ):
+            with pytest.raises(ProgrammingError):
+                with engine.begin() as connection:
+                    connection.execute(text(statement))
+        engine.dispose()
+
+        # A retrieval role is bound to its own database; PUBLIC CONNECT is
+        # revoked and no grant exists for another tenant's database.
+        admin.create_database("rosalind_env_other")
+        admin.configure_database_connect(database_name="rosalind_env_other", roles=())
+        other_url = _role_url(
+            url, retrieval_role, secrets.get(retrieval_ref), "rosalind_env_other"
+        )
+        other_engine = create_engine(other_url)
+        with pytest.raises(OperationalError):
+            with other_engine.connect():
+                pass
+        other_engine.dispose()

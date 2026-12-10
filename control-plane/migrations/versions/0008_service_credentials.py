@@ -89,7 +89,6 @@ def downgrade() -> None:
     op.create_check_constraint(
         "ck_environments_status",
         "environments",
-        "status IN ('provisioning', 'active', 'suspended', 'migrating', "
-        "'unavailable')",
+        "status IN ('provisioning', 'active', 'suspended', 'migrating', 'unavailable')",
         schema=SCHEMA,
     )

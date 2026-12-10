@@ -1290,6 +1290,8 @@ The load-bearing invariants for these two projects:
   mail isolation and SMTP edge decisions.
 - [`docs/adrs/ADR-003-shared-compute-per-service-db-roles.md`](docs/adrs/ADR-003-shared-compute-per-service-db-roles.md) —
   shared workers, server-side environment resolution, per-service DB roles.
+- [`docs/adrs/ADR-006-remote-mcp-connector-and-internal-trust.md`](docs/adrs/ADR-006-remote-mcp-connector-and-internal-trust.md) —
+  remote MCP connector, connector grants, signed internal context, tenant retrieval role.
 - [`docs/adrs/ADR-004-outbox-leases-and-deterministic-workflow-ids.md`](docs/adrs/ADR-004-outbox-leases-and-deterministic-workflow-ids.md) —
   at-least-once outbox delivery and deterministic workflow ids.
 - [`docs/adrs/ADR-005-jmap-worker-credential-model.md`](docs/adrs/ADR-005-jmap-worker-credential-model.md) —

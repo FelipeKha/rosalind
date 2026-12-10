@@ -215,3 +215,101 @@ path.write_text("\n".join(output) + "\n")
 PY
 chmod 600 "$bulwark_env"
 echo "Bulwark OAuth/session secrets written to $bulwark_env"
+
+# ---------------------------------------------------------------------------
+# MCP connector dev secrets (workload client + internal-context signing key)
+# ---------------------------------------------------------------------------
+
+mcp_secret="${ROSALIND_MCP_WORKLOAD_CLIENT_SECRET:-}"
+if [[ -z "$mcp_secret" ]]; then
+	mcp_secret=$(openssl rand -hex 32)
+fi
+
+mcp_workload_json=$(kcadm get clients -r rosalind -q clientId=rosalind-mcp-workload --fields id 2>/dev/null || true)
+if [[ "$mcp_workload_json" != *'"id"'* ]]; then
+	kcadm create clients -r rosalind \
+		-s clientId=rosalind-mcp-workload \
+		-s "name=Rosalind MCP Workload" \
+		-s enabled=true \
+		-s publicClient=false \
+		-s standardFlowEnabled=false \
+		-s directAccessGrantsEnabled=false \
+		-s serviceAccountsEnabled=true \
+		-s 'defaultClientScopes=["rosalind-retrieval-audience","retrieval:internal"]' >/dev/null
+	mcp_workload_json=$(kcadm get clients -r rosalind -q clientId=rosalind-mcp-workload --fields id)
+fi
+mcp_workload_id=$(printf '%s' "$mcp_workload_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+kcadm update "clients/$mcp_workload_id" -r rosalind \
+	-s "secret=$mcp_secret" \
+	-s publicClient=false \
+	-s standardFlowEnabled=false \
+	-s serviceAccountsEnabled=true \
+	-s 'defaultClientScopes=["rosalind-retrieval-audience","retrieval:internal"]' >/dev/null
+
+key_dir="$HOME/.rosalind/mcp/keys"
+mkdir -p "$key_dir"
+chmod 700 "$key_dir"
+if [[ ! -f "$key_dir/internal_context_private.pem" ]]; then
+	openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+		-out "$key_dir/internal_context_private.pem" 2>/dev/null
+	openssl rsa -in "$key_dir/internal_context_private.pem" -pubout \
+		-out "$key_dir/internal_context_public.pem" 2>/dev/null
+fi
+chmod 600 "$key_dir/internal_context_private.pem"
+chmod 644 "$key_dir/internal_context_public.pem"
+
+update_env() {
+	local path="$1"
+	shift
+	python3 - "$path" "$@" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+pairs = sys.argv[2:]
+updates = dict(pair.split("=", 1) for pair in pairs)
+lines = path.read_text().splitlines() if path.exists() else []
+seen: set[str] = set()
+output: list[str] = []
+for line in lines:
+    key = line.split("=", 1)[0].strip()
+    if key in updates:
+        output.append(f"{key}={updates[key]}")
+        seen.add(key)
+    else:
+        output.append(line)
+for key, value in updates.items():
+    if key not in seen:
+        output.append(f"{key}={value}")
+path.write_text("\n".join(output) + "\n")
+PY
+}
+
+if [[ ! -f mcp/.env ]]; then
+	cp mcp/.env.example mcp/.env
+fi
+update_env mcp/.env \
+	"ROSALIND_MCP_WORKLOAD_CLIENT_SECRET=$mcp_secret" \
+	"ROSALIND_MCP_INTERNAL_PRIVATE_KEY_PATH=$key_dir/internal_context_private.pem"
+chmod 600 mcp/.env
+
+if [[ ! -f retrieval/.env ]]; then
+	cp retrieval/.env.example retrieval/.env
+fi
+update_env retrieval/.env \
+	"ROSALIND_RET_INTERNAL_AUTH_ENABLED=true" \
+	"ROSALIND_RET_INTERNAL_ISSUER=rosalind-mcp" \
+	"ROSALIND_RET_INTERNAL_AUDIENCE=rosalind-retrieval" \
+	"ROSALIND_RET_INTERNAL_PUBLIC_KEY_PATH=$key_dir/internal_context_public.pem" \
+	"ROSALIND_RET_WORKLOAD_AUDIENCE=rosalind-retrieval" \
+	"ROSALIND_RET_ENFORCE_CONNECTOR_GRANT=true"
+chmod 600 retrieval/.env
+
+if [[ -f .env ]]; then
+	update_env .env \
+		"ROSALIND_MCP_WORKLOAD_CLIENT_SECRET=$mcp_secret" \
+		"ROSALIND_MCP_INTERNAL_PRIVATE_KEY_PATH=$key_dir/internal_context_private.pem" \
+		"ROSALIND_RET_INTERNAL_PUBLIC_KEY_PATH=$key_dir/internal_context_public.pem"
+fi
+
+echo "MCP workload secret and internal-context key written to mcp/.env, retrieval/.env and .env"

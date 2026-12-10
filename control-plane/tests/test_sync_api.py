@@ -16,7 +16,7 @@ from rosalind_identity.domain.models import (
     VerifiedToken,
 )
 from temporalio.exceptions import WorkflowAlreadyStartedError
-from temporalio.service import RPCError
+from temporalio.service import RPCError, RPCStatusCode
 
 from rosalind_control_plane.adapters.inbound.http.app import create_app
 from rosalind_control_plane.config import Settings
@@ -49,6 +49,9 @@ class FakeAccounts:
 
     def resolve(self, issuer: str, subject: str) -> uuid.UUID:
         return ACCOUNT_ID
+
+    def resolve_by_mail_address(self, mail_address: str) -> Account | None:
+        return None
 
 
 class FakeEnvironments:
@@ -183,7 +186,7 @@ def test_signal_without_workflow_returns_not_found() -> None:
 
     class FailingHandle(FakeHandle):
         async def signal(self, name: str) -> None:
-            raise RPCError("not found", 5, b"")
+            raise RPCError("not found", RPCStatusCode.NOT_FOUND, b"")
 
     temporal.handles[f"source-account:{ACCOUNT_ID}"] = FailingHandle()
     with _client(temporal) as client:
@@ -195,7 +198,7 @@ def test_signal_without_workflow_returns_not_found() -> None:
 def test_status_reports_not_started() -> None:
     temporal = FakeTemporal()
     handle = temporal.get_workflow_handle(f"source-account:{ACCOUNT_ID}")
-    handle.describe_error = RPCError("not found", 5, b"")
+    handle.describe_error = RPCError("not found", RPCStatusCode.NOT_FOUND, b"")
     with _client(temporal) as client:
         response = client.get("/api/sync/status", headers=_headers())
 
@@ -225,7 +228,7 @@ def test_reprocess_starts_maintenance_workflow() -> None:
 def test_reprocess_status_reports_not_started() -> None:
     temporal = FakeTemporal()
     handle = temporal.get_workflow_handle(f"reprocess:{ENVIRONMENT_ID}:{MIGRATION_ID}")
-    handle.describe_error = RPCError("not found", 5, b"")
+    handle.describe_error = RPCError("not found", RPCStatusCode.NOT_FOUND, b"")
     with _client(temporal) as client:
         response = client.get(f"/api/reprocess/{MIGRATION_ID}", headers=_headers())
 

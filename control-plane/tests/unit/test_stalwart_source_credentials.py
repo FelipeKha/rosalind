@@ -87,7 +87,7 @@ def test_ensure_creates_and_stores_read_only_secret(tmp_path: Path) -> None:
     secrets = FileSecretStore(tmp_path / "secrets")
     provisioner = StalwartSourceCredentialProvisioner(
         runtime=runtime,  # type: ignore[arg-type]
-        registry=registry,  # type: ignore[arg-type]
+        registry=registry,
         secrets=secrets,
         work_root=tmp_path / "work",
         allowed_ips=("172.30.0.0/16",),
@@ -116,7 +116,7 @@ def test_ensure_is_idempotent_when_secret_exists(tmp_path: Path) -> None:
     secrets = FileSecretStore(tmp_path / "secrets")
     provisioner = StalwartSourceCredentialProvisioner(
         runtime=runtime,  # type: ignore[arg-type]
-        registry=registry,  # type: ignore[arg-type]
+        registry=registry,
         secrets=secrets,
         work_root=tmp_path / "work",
     )
@@ -136,7 +136,7 @@ def test_revoke_deletes_secret(tmp_path: Path) -> None:
     secrets = FileSecretStore(tmp_path / "secrets")
     provisioner = StalwartSourceCredentialProvisioner(
         runtime=runtime,  # type: ignore[arg-type]
-        registry=registry,  # type: ignore[arg-type]
+        registry=registry,
         secrets=secrets,
         work_root=tmp_path / "work",
     )

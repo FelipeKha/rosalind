@@ -25,6 +25,10 @@ class DatabaseAdmin(Protocol):
         grants: Mapping[str, Sequence[str]],
     ) -> None: ...
 
+    def configure_database_connect(
+        self, *, database_name: str, roles: Sequence[str]
+    ) -> None: ...
+
     def drop_login_role(self, name: str) -> None: ...
 
 
@@ -62,6 +66,9 @@ class EnvironmentRegistry(Protocol):
         role_name: str,
         secret_ref: str,
     ) -> None: ...
+
+    def list_service_role_names(self, environment_id: uuid.UUID) -> tuple[str, ...]:
+        """Return every provisioned service role name for an environment."""
 
     def register_source_credential(
         self,

@@ -146,6 +146,15 @@ class FakeUoW:
     ) -> dict[uuid.UUID, EvidenceMeta]:
         return {cid: self._metas[cid] for cid in chunk_ids if cid in self._metas}
 
+    def get_email(
+        self,
+        *,
+        resource_id: uuid.UUID,
+        source_account_ids: frozenset[uuid.UUID],
+        max_chars: int,
+    ) -> None:
+        return None
+
 
 def _profile() -> ActiveProfile:
     return ActiveProfile(

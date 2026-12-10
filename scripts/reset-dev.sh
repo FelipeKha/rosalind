@@ -137,5 +137,5 @@ fi
 echo "Dev reset complete. Recreate services with:"
 echo "  docker compose up -d --build control-plane-worker control-plane-api jmap-gateway bulwark caddy"
 echo "Then add this line to /etc/hosts if you have not already:"
-echo "  127.0.0.1 rosalind.test app.rosalind.test auth.rosalind.test mail.rosalind.test jmap.rosalind.test"
+echo "  127.0.0.1 rosalind.test app.rosalind.test auth.rosalind.test mail.rosalind.test jmap.rosalind.test mcp.rosalind.test"
 echo "Trust the mkcert local CA if needed: mkcert -install"

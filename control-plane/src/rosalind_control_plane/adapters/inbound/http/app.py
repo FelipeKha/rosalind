@@ -9,6 +9,7 @@ talks to Docker and never returns environment endpoints or secrets.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, status
@@ -31,8 +32,15 @@ from temporalio.common import WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError
 
+from rosalind_control_plane.adapters.outbound.control_connectors import (
+    ControlConnectorGrantRegistry,
+)
 from rosalind_control_plane.adapters.outbound.control_mail_environments import (
     ControlMailEnvironmentRegistry,
+)
+from rosalind_control_plane.application.ports.connectors import (
+    ConnectorGrant,
+    ConnectorGrantRegistry,
 )
 from rosalind_control_plane.application.ports.signups import SignupCandidate
 from rosalind_control_plane.config import Settings, settings
@@ -62,6 +70,32 @@ class ReprocessRequest(BaseModel):
     migration_id: uuid.UUID
     activate: bool = True
     batch_size: int = Field(default=50, ge=1, le=1000)
+
+
+class ConnectorGrantModel(BaseModel):
+    connection_id: uuid.UUID
+    oauth_client_id: str
+    client_display_name: str | None = None
+    granted_scopes: list[str]
+    status: str
+    created_at: datetime
+    last_used_at: datetime | None = None
+    revoked_at: datetime | None = None
+    revocation_reason: str | None = None
+
+    @classmethod
+    def from_grant(cls, grant: ConnectorGrant) -> ConnectorGrantModel:
+        return cls(
+            connection_id=grant.connection_id,
+            oauth_client_id=grant.oauth_client_id,
+            client_display_name=grant.client_display_name,
+            granted_scopes=sorted(grant.granted_scopes),
+            status=grant.status,
+            created_at=grant.created_at,
+            last_used_at=grant.last_used_at,
+            revoked_at=grant.revoked_at,
+            revocation_reason=grant.revocation_reason,
+        )
 
 
 def _status_payload(
@@ -134,11 +168,15 @@ def create_app(
     *,
     authenticator: Authenticator | None = None,
     registry: Any | None = None,
+    connector_registry: ConnectorGrantRegistry | None = None,
     temporal_client: Any | None = None,
 ) -> FastAPI:
     config = config or settings
     authenticator = authenticator or _build_default_authenticator(config)
     registry = registry or ControlMailEnvironmentRegistry(config.control_database_url)
+    connector_registry = connector_registry or ControlConnectorGrantRegistry(
+        config.control_database_url
+    )
     principal_dependency = require_principal(
         authenticator, scope=config.control_api_scope
     )
@@ -215,6 +253,32 @@ def create_app(
     ) -> dict[str, Any]:
         environment = registry.find_live_for_account(principal.account_id)
         return _status_payload(config, principal, environment)
+
+    @app.get("/api/connectors", response_model=list[ConnectorGrantModel])
+    def list_connectors(
+        principal: Principal = Depends(principal_dependency),  # noqa: B008
+    ) -> list[ConnectorGrantModel]:
+        return [
+            ConnectorGrantModel.from_grant(grant)
+            for grant in connector_registry.list_for_account(principal.account_id)
+        ]
+
+    @app.delete(
+        "/api/connectors/{connection_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+    )
+    def revoke_connector(
+        connection_id: uuid.UUID,
+        principal: Principal = Depends(principal_dependency),  # noqa: B008
+    ) -> None:
+        revoked = connector_registry.revoke(
+            connection_id, principal.account_id, "user_disconnect"
+        )
+        if not revoked:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Connector not found",
+            )
 
     def _sync_workflow_id(principal: Principal) -> str:
         return f"source-account:{principal.account_id}"

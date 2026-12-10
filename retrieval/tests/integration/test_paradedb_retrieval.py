@@ -65,6 +65,29 @@ CREATE TABLE source.emails (
     keywords JSONB NOT NULL
 );
 
+CREATE SCHEMA content;
+CREATE TABLE content.extracted_contents (
+    id UUID PRIMARY KEY,
+    resource_id UUID NOT NULL,
+    source_generation BIGINT NOT NULL,
+    content_kind TEXT NOT NULL,
+    attachment_id UUID,
+    normalised_text TEXT,
+    raw_text TEXT,
+    is_active BOOLEAN NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE content.attachments (
+    id UUID PRIMARY KEY,
+    resource_id UUID NOT NULL,
+    source_generation BIGINT NOT NULL,
+    part_index INTEGER NOT NULL,
+    filename TEXT,
+    detected_mime TEXT,
+    size_bytes BIGINT NOT NULL,
+    extraction_status TEXT NOT NULL
+);
+
 CREATE SCHEMA indexing;
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pg_search;
@@ -418,3 +441,67 @@ def test_list_and_hydrate_apply_scope_and_generation_checks() -> None:
                 include_trash_spam=False,
             )
             assert set(hydrated) == {C1}
+
+
+def test_get_email_returns_bounded_content_and_attachments() -> None:
+    with _seed_environment() as pg:
+        url = pg.get_connection_url()
+        _seed(url)
+        engine = create_engine(url)
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO content.extracted_contents "
+                    "(id, resource_id, source_generation, content_kind, "
+                    " attachment_id, normalised_text, raw_text, is_active, "
+                    " created_at) VALUES "
+                    "(:id, :resource, 1, 'email_body', NULL, :body, :body, true, "
+                    " now())"
+                ),
+                {
+                    "id": str(uuid.uuid4()),
+                    "resource": str(E1),
+                    "body": "invoice number 123",
+                },
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO content.attachments "
+                    "(id, resource_id, source_generation, part_index, filename, "
+                    " detected_mime, size_bytes, extraction_status) VALUES "
+                    "(:id, :resource, 1, 0, 'invoice.pdf', 'application/pdf', "
+                    " 1024, 'extracted')"
+                ),
+                {"id": str(uuid.uuid4()), "resource": str(E1)},
+            )
+        engine.dispose()
+
+        with _uow(url) as uow:
+            content = uow.get_email(
+                resource_id=E1,
+                source_account_ids=frozenset({ACCOUNT}),
+                max_chars=10,
+            )
+            assert content is not None
+            assert content.body_text == "invoice nu"
+            assert content.truncated is True
+            assert content.sender == "alice@example.test"
+            assert content.attachments[0].filename == "invoice.pdf"
+            assert content.attachments[0].extraction_status == "extracted"
+
+            assert (
+                uow.get_email(
+                    resource_id=E3,
+                    source_account_ids=frozenset({ACCOUNT}),
+                    max_chars=100,
+                )
+                is None
+            )
+            assert (
+                uow.get_email(
+                    resource_id=E1,
+                    source_account_ids=frozenset(),
+                    max_chars=100,
+                )
+                is None
+            )

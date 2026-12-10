@@ -13,6 +13,7 @@ from typing import Protocol
 
 from rosalind_identity import VerifiedToken
 
+from rosalind_retrieval.domain.email import EmailContent
 from rosalind_retrieval.domain.search import ResolvedFilters, SortOrder
 
 __all__ = [
@@ -38,6 +39,9 @@ __all__ = [
 class DataEnvironment:
     id: uuid.UUID
     database_url: str
+    #: Changes when the tenant credential rotates. Part of the engine cache key
+    #: so a rotated credential cannot be served from a stale pool.
+    credential_version: str = "static"
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +177,15 @@ class RetrievalUnitOfWork(Protocol):
         source_account_ids: frozenset[uuid.UUID],
         include_trash_spam: bool,
     ) -> dict[uuid.UUID, EvidenceMeta]: ...
+
+    def get_email(
+        self,
+        *,
+        resource_id: uuid.UUID,
+        source_account_ids: frozenset[uuid.UUID],
+        max_chars: int,
+    ) -> EmailContent | None:
+        """Return one email's bounded content, scoped to the account."""
 
 
 class UnitOfWorkFactory(Protocol):

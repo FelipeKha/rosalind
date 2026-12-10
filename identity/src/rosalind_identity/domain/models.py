@@ -39,6 +39,9 @@ class VerifiedToken:
     audiences: tuple[str, ...] = ()
     preferred_username: str | None = None
     email: str | None = None
+    #: Keycloak session identifier when present. Used to distinguish individual
+    #: connector connections from the same OAuth client.
+    session_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +62,7 @@ class Principal:
     client_id: str | None = None
     scopes: frozenset[str] = field(default_factory=frozenset)
     mail_address: str | None = None
+    session_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
