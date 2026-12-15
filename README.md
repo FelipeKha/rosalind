@@ -33,16 +33,19 @@ Bulwark secrets, then starts the rest of the stack:
 | Bulwark webmail | `https://mail.rosalind.test` |
 | Retrieval API | `http://127.0.0.1:8002` (internal) |
 | RAG API | `http://127.0.0.1:8003` (internal) |
+| TEI embeddings (host Metal) | `http://127.0.0.1:8005` (internal) |
 | Remote MCP connector | `https://mcp.rosalind.test` |
 
-Retrieval, RAG, MCP, and the TEI embedding server run as Docker Compose
-services. `just up rag` builds and starts only that RAG stack (after the shared
-infra/bootstrap from `just up email` or `just up`); retrieval uses TEI for
-query embeddings (the BGE-M3 weights are cached in `tei_data` on first start,
-and the CPU image runs through x86_64 emulation on Apple Silicon) and the RAG
-service defaults to host Ollama at `http://host.docker.internal:11434/v1`.
-Host-process recipes (`just rag-serve`, `just retrieval-serve`,
-`just mcp-serve`) remain available for local code iteration.
+Retrieval, RAG, and MCP run as Docker Compose services. For local Apple Silicon
+development, query embeddings come from a host TEI process with Metal
+acceleration (`brew install text-embeddings-inference` via `just tei-install`,
+started by `just up rag` or `just tei-up` on `127.0.0.1:8005`); retrieval
+reaches it at `host.docker.internal`, and BGE-M3 weights are cached under
+`~/.rosalind/tei`. The RAG service defaults to host Ollama at
+`http://host.docker.internal:11434/v1`. Production should run TEI as a
+dedicated container or GPU service. Host-process recipes (`just rag-serve`,
+`just retrieval-serve`, `just mcp-serve`) remain available for local code
+iteration.
 
 All browser-facing origins are `*.rosalind.test` and are served through the
 local Caddy dev edge over **HTTPS** on port 443. Web Crypto (required by the

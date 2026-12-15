@@ -516,37 +516,9 @@ services:
       retries: 12
       start_period: 20s
 
-  # Query embedding server for the retrieval service. The TEI CPU image serves
-  # BGE-M3 over HTTP; model weights are cached in tei_data after the first run.
-  tei:
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9
-    # The TEI CPU image is published for linux/amd64 only. On Apple Silicon
-    # Docker Desktop runs it through x86_64 emulation.
-    platform: linux/amd64
-    restart: unless-stopped
-    command:
-      - "--model-id"
-      - "BAAI/bge-m3"
-      - "--port"
-      - "80"
-      # Bound memory for the model warmup/query workload (~8 GB Docker VM).
-      - "--max-batch-tokens"
-      - "1024"
-      - "--max-client-batch-size"
-      - "8"
-      - "--tokenization-workers"
-      - "2"
-    volumes:
-      - tei_data:/data
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:80/health || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 30
-      start_period: 60s
-
   # Read-only retrieval API. Runs in the compose network; host port is bound to
-  # loopback only for local debugging.
+  # loopback only for local debugging. Query embeddings come from the host Metal
+  # TEI process (see scripts/tei-up.sh) via host.docker.internal.
   retrieval:
     build:
       context: .
@@ -554,6 +526,7 @@ services:
     restart: unless-stopped
     extra_hosts:
       - "auth.rosalind.test:host-gateway"
+      - "host.docker.internal:host-gateway"
     env_file:
       - path: ./retrieval/.env
         required: false
@@ -567,7 +540,7 @@ services:
       ROSALIND_RET_DATABASE_PORT: "5432"
       ROSALIND_RET_INTERNAL_PUBLIC_KEY_PATH: /keys/internal_context_public.pem
       ROSALIND_RET_EMBEDDER_BACKEND: tei
-      ROSALIND_RET_EMBEDDER_URL: http://tei:80
+      ROSALIND_RET_EMBEDDER_URL: http://host.docker.internal:${ROSALIND_TEI_PORT:-8005}
       SSL_CERT_FILE: /certs/rootCA.pem
     ports:
       - "127.0.0.1:${ROSALIND_RET_PORT:-8002}:8002"
@@ -580,8 +553,6 @@ services:
       control-plane-migrate:
         condition: service_completed_successfully
       keycloak:
-        condition: service_healthy
-      tei:
         condition: service_healthy
     healthcheck:
       test:
@@ -720,7 +691,6 @@ volumes:
   postfix_dovecot_auth:
   temporal_postgres_data:
   bulwark_data:
-  tei_data:
   caddy_data:
   caddy_config:
 

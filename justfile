@@ -20,7 +20,7 @@ default:
 # Launch the local stack:
 #   just up             — email + RAG
 #   just up email       — email service stack (docker compose)
-#   just up rag         — retrieval, RAG, MCP, and embedding containers
+#   just up rag         — host Metal TEI + retrieval, RAG, and MCP containers
 up target="all":
     @case "{{target}}" in email|rag|all) ;; *) echo "usage: just up [email|rag]" >&2; exit 2 ;; esac
     @if [ "{{target}}" != "rag" ]; then just up-email; fi
@@ -40,11 +40,24 @@ up-email:
     docker compose up -d --wait postfix-dovecot postfix-ingress postfix-egress
     @./scripts/doctor.sh || true
 
-# Launch the retrieval, RAG, MCP, and embedding services via docker compose.
+# Launch host Metal TEI and the retrieval, RAG, and MCP containers.
 up-rag:
+    @command -v text-embeddings-router >/dev/null || { echo "text-embeddings-router not found; run 'just tei-install' first" >&2; exit 1; }
     just _bootstrap-dev
+    ./scripts/tei-up.sh
     docker compose up -d --wait control-plane-api caddy
-    docker compose up -d --build --wait tei retrieval rag mcp
+    docker compose up -d --build --wait retrieval rag mcp
+
+# Install native TEI with Metal acceleration (Apple Silicon).
+tei-install:
+    brew install text-embeddings-inference
+
+# Start/stop host Metal TEI for local query embeddings.
+tei-up:
+    ./scripts/tei-up.sh
+
+tei-down:
+    ./scripts/tei-down.sh
 
 # Diagnose the local stack (rosalind.test edge, Keycloak, gateway, Bulwark, onboarding API)
 doctor:
@@ -76,6 +89,7 @@ reset-dev *ARGS:
     ./scripts/reset-dev.sh {{ARGS}}
 
 down:
+    ./scripts/tei-down.sh
     docker compose down
 
 migrate:
