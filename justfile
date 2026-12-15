@@ -26,19 +26,25 @@ up target="all":
     @if [ "{{target}}" != "rag" ]; then just up-email; fi
     @if [ "{{target}}" != "email" ]; then just up-rag; fi
 
+# Shared local-edge CA and Keycloak bootstrap (idempotent).
+_bootstrap-dev:
+    [ -f infra/caddy/certs/rootCA.pem ] && { mkdir -p "$HOME/.rosalind/ca"; cp infra/caddy/certs/rootCA.pem "$HOME/.rosalind/ca/rootCA.pem"; } || true
+    docker compose up -d --wait keycloak-db keycloak
+    ./keycloak/scripts/bootstrap-dev.sh
+
 # Launch the email service stack and shared infrastructure via docker compose.
 up-email:
-    [ -f infra/caddy/certs/rootCA.pem ] && { mkdir -p "$HOME/.rosalind/ca"; cp infra/caddy/certs/rootCA.pem "$HOME/.rosalind/ca/rootCA.pem"; } || true
-    docker compose up -d --wait postgres seaweedfs keycloak-db keycloak mail-postgres mail-seaweedfs temporal-postgres temporal temporal-ui
-    ./keycloak/scripts/bootstrap-dev.sh
+    just _bootstrap-dev
+    docker compose up -d --wait postgres seaweedfs mail-postgres mail-seaweedfs temporal-postgres temporal temporal-ui
     docker compose up -d control-plane-migrate control-plane-worker control-plane-api jmap-gateway bulwark caddy
     docker compose up -d --wait postfix-dovecot postfix-ingress postfix-egress
     @./scripts/doctor.sh || true
 
 # Launch the retrieval, RAG, MCP, and embedding services via docker compose.
 up-rag:
-    @test -f "$HOME/.rosalind/mcp/keys/internal_context_private.pem" && test -f "$HOME/.rosalind/mcp/keys/internal_context_public.pem" && test -f mcp/.env && test -f retrieval/.env || { echo "RAG bootstrap files missing; run 'just up email' or 'just keycloak-bootstrap' first" >&2; exit 1; }
-    docker compose up -d --build tei retrieval rag mcp
+    just _bootstrap-dev
+    docker compose up -d --wait control-plane-api caddy
+    docker compose up -d --build --wait tei retrieval rag mcp
 
 # Diagnose the local stack (rosalind.test edge, Keycloak, gateway, Bulwark, onboarding API)
 doctor:

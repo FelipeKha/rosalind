@@ -7,6 +7,15 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
+# Preserve the existing MCP workload secret across reruns unless the root .env
+# explicitly overrides it below.
+if [[ -f mcp/.env ]]; then
+	set -a
+	# shellcheck disable=SC1091
+	. ./mcp/.env
+	set +a
+fi
+
 if [[ -f .env ]]; then
 	set -a
 	# shellcheck disable=SC1091

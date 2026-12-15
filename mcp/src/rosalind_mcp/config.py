@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -52,6 +53,11 @@ class Settings(BaseSettings):
     internal_ttl_seconds: int = 60
 
     mcp_service_version: str = "mcp/1"
+
+    @field_validator("dev_account_id", mode="before")
+    @classmethod
+    def _empty_dev_account_is_none(cls, value: object) -> object:
+        return None if value == "" else value
 
     @property
     def keycloak_issuer(self) -> str:

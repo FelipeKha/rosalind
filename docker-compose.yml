@@ -529,6 +529,13 @@ services:
       - "BAAI/bge-m3"
       - "--port"
       - "80"
+      # Bound memory for the model warmup/query workload (~8 GB Docker VM).
+      - "--max-batch-tokens"
+      - "1024"
+      - "--max-client-batch-size"
+      - "8"
+      - "--tokenization-workers"
+      - "2"
     volumes:
       - tei_data:/data
     healthcheck:
