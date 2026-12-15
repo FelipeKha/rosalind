@@ -516,6 +516,160 @@ services:
       retries: 12
       start_period: 20s
 
+  # Query embedding server for the retrieval service. The TEI CPU image serves
+  # BGE-M3 over HTTP; model weights are cached in tei_data after the first run.
+  tei:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9
+    # The TEI CPU image is published for linux/amd64 only. On Apple Silicon
+    # Docker Desktop runs it through x86_64 emulation.
+    platform: linux/amd64
+    restart: unless-stopped
+    command:
+      - "--model-id"
+      - "BAAI/bge-m3"
+      - "--port"
+      - "80"
+    volumes:
+      - tei_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:80/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # Read-only retrieval API. Runs in the compose network; host port is bound to
+  # loopback only for local debugging.
+  retrieval:
+    build:
+      context: .
+      dockerfile: retrieval/Dockerfile
+    restart: unless-stopped
+    extra_hosts:
+      - "auth.rosalind.test:host-gateway"
+    env_file:
+      - path: ./retrieval/.env
+        required: false
+    environment:
+      ROSALIND_RET_HOST: 0.0.0.0
+      ROSALIND_RET_PORT: "8002"
+      ROSALIND_RET_KEYCLOAK_URL: https://auth.rosalind.test
+      ROSALIND_RET_CONTROL_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/rosalind_control
+      ROSALIND_RET_DATABASE_ADMIN_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/postgres
+      ROSALIND_RET_DATABASE_HOST: postgres
+      ROSALIND_RET_DATABASE_PORT: "5432"
+      ROSALIND_RET_INTERNAL_PUBLIC_KEY_PATH: /keys/internal_context_public.pem
+      ROSALIND_RET_EMBEDDER_BACKEND: tei
+      ROSALIND_RET_EMBEDDER_URL: http://tei:80
+      SSL_CERT_FILE: /certs/rootCA.pem
+    ports:
+      - "127.0.0.1:${ROSALIND_RET_PORT:-8002}:8002"
+    volumes:
+      - ./infra/caddy/certs:/certs:ro
+      - ${HOME}/.rosalind/mcp/keys/internal_context_public.pem:/keys/internal_context_public.pem:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      control-plane-migrate:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+      tei:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health')\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  # Retrieval -> context -> LLM answer service.
+  rag:
+    build:
+      context: .
+      dockerfile: rag/Dockerfile
+    restart: unless-stopped
+    extra_hosts:
+      - "auth.rosalind.test:host-gateway"
+      - "host.docker.internal:host-gateway"
+    env_file:
+      - path: ./rag/.env
+        required: false
+    environment:
+      ROSALIND_RAG_HOST: 0.0.0.0
+      ROSALIND_RAG_PORT: "8003"
+      ROSALIND_RAG_KEYCLOAK_URL: https://auth.rosalind.test
+      ROSALIND_RAG_RETRIEVAL_URL: http://retrieval:8002
+      # Host Ollama (OpenAI-compatible endpoint) from inside the container.
+      ROSALIND_RAG_LLM_BASE_URL: http://host.docker.internal:11434/v1
+      SSL_CERT_FILE: /certs/rootCA.pem
+    ports:
+      - "127.0.0.1:${ROSALIND_RAG_PORT:-8003}:8003"
+    volumes:
+      - ./infra/caddy/certs:/certs:ro
+    depends_on:
+      retrieval:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health')\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  # Remote MCP connector. Caddy exposes it through https://mcp.rosalind.test.
+  mcp:
+    build:
+      context: .
+      dockerfile: mcp/Dockerfile
+    restart: unless-stopped
+    extra_hosts:
+      - "auth.rosalind.test:host-gateway"
+    env_file:
+      - path: ./mcp/.env
+        required: false
+    environment:
+      ROSALIND_MCP_HOST: 0.0.0.0
+      ROSALIND_MCP_PORT: "8004"
+      ROSALIND_MCP_PUBLIC_URL: ${ROSALIND_MCP_PUBLIC_URL:-https://mcp.rosalind.test}
+      ROSALIND_MCP_KEYCLOAK_URL: https://auth.rosalind.test
+      ROSALIND_MCP_CONTROL_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/rosalind_control
+      ROSALIND_MCP_RETRIEVAL_URL: http://retrieval:8002
+      ROSALIND_MCP_INTERNAL_PRIVATE_KEY_PATH: /keys/internal_context_private.pem
+      SSL_CERT_FILE: /certs/rootCA.pem
+    ports:
+      - "127.0.0.1:${ROSALIND_MCP_PORT:-8004}:8004"
+    volumes:
+      - ./infra/caddy/certs:/certs:ro
+      - ${HOME}/.rosalind/mcp/keys/internal_context_private.pem:/keys/internal_context_private.pem:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      control-plane-migrate:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+      retrieval:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/health')\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
   # Local developer edge. All browser-facing origins live under rosalind.test so
   # Keycloak SSO, redirect URIs, CORS and cookies share one site. This is a
   # dev-only reverse proxy; production uses the real ingress.
@@ -559,6 +713,7 @@ volumes:
   postfix_dovecot_auth:
   temporal_postgres_data:
   bulwark_data:
+  tei_data:
   caddy_data:
   caddy_config:
 

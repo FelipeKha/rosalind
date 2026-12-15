@@ -58,8 +58,8 @@ https://jmap.rosalind.test {
 	reverse_proxy rosalind-jmap-gateway:8088
 }
 
-# Remote MCP connector (runs on the host in development).
+# Remote MCP connector.
 https://mcp.rosalind.test {
 	tls /certs/rosalind.test+1.pem /certs/rosalind.test+1-key.pem
-	reverse_proxy host.docker.internal:8004
+	reverse_proxy mcp:8004
 }
