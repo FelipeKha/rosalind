@@ -15,6 +15,10 @@ from rosalind_control_plane.orchestration.activities.mail import (
     suspend_mail_environment,
     upgrade_mail_environments,
 )
+from rosalind_control_plane.orchestration.activities.mail_server import (
+    inspect_mail_server,
+    restart_mail_server,
+)
 from rosalind_control_plane.orchestration.activities.migrate import (
     migrate_environment,
 )
@@ -26,10 +30,12 @@ __all__ = [
     "delete_mail_environment",
     "ensure_data_environment",
     "ensure_source_credential",
+    "inspect_mail_server",
     "list_mail_signups",
     "migrate_environment",
     "provision_mail_environment",
     "reconnect_ready_mail_routes",
+    "restart_mail_server",
     "resume_mail_environment",
     "start_source_sync",
     "suspend_mail_environment",

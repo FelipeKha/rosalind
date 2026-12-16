@@ -48,9 +48,18 @@ from rosalind_control_plane.domain.mail import MailEnvironment, MailEnvironmentS
 from rosalind_control_plane.orchestration.activities.signups import (
     build_provision_inputs,
 )
-from rosalind_control_plane.orchestration.contracts import MailProvisionInput
+from rosalind_control_plane.orchestration.contracts import (
+    MailProvisionInput,
+    MailServerStatusInput,
+    MailServerStatusOutcome,
+    RestartMailServerInput,
+)
 from rosalind_control_plane.orchestration.workflows.mail import (
     ProvisionMailEnvironmentWorkflow,
+)
+from rosalind_control_plane.orchestration.workflows.mail_server import (
+    InspectMailServerWorkflow,
+    RestartMailServerWorkflow,
 )
 
 __all__ = ["create_app"]
@@ -253,6 +262,134 @@ def create_app(
     ) -> dict[str, Any]:
         environment = registry.find_live_for_account(principal.account_id)
         return _status_payload(config, principal, environment)
+
+    def _mail_restart_workflow_id(principal: Principal) -> str:
+        return f"restart-mail-server:{principal.account_id}"
+
+    def _mail_status_payload(
+        principal: Principal,
+        *,
+        environment_status: str,
+        runtime_status: str,
+        healthy: bool,
+        restarting: bool,
+        detail: str | None = None,
+        error_code: str | None = None,
+        error_message: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "mail_address": principal.mail_address,
+            "environment_status": environment_status,
+            "runtime_status": runtime_status,
+            "healthy": healthy,
+            "restarting": restarting,
+            "detail": detail,
+            "error_code": error_code,
+            "error_message": error_message,
+        }
+        return payload
+
+    @app.get("/api/mail/server/status")
+    async def mail_server_status(
+        principal: Principal = Depends(principal_dependency),  # noqa: B008
+    ) -> dict[str, Any]:
+        environment = registry.find_live_for_account(principal.account_id)
+        client = await _temporal()
+        restart_status = await _workflow_status(
+            client, _mail_restart_workflow_id(principal)
+        )
+        restarting = restart_status == "running"
+        if environment is None:
+            return _mail_status_payload(
+                principal,
+                environment_status="not_provisioned",
+                runtime_status="missing",
+                healthy=False,
+                restarting=False,
+                detail="no mail environment exists for this account",
+            )
+        if environment.status is not MailEnvironmentStatus.READY:
+            return _mail_status_payload(
+                principal,
+                environment_status=environment.status.value,
+                runtime_status="not_applicable",
+                healthy=False,
+                restarting=restarting,
+                detail=f"mail environment is {environment.status.value}",
+            )
+        if restarting:
+            return _mail_status_payload(
+                principal,
+                environment_status=environment.status.value,
+                runtime_status="restarting",
+                healthy=False,
+                restarting=True,
+            )
+        try:
+            handle = await client.start_workflow(
+                InspectMailServerWorkflow.run,
+                MailServerStatusInput(account_id=principal.account_id),
+                id=f"inspect-mail-server:{principal.account_id}:{uuid.uuid4().hex}",
+                task_queue=config.temporal_task_queue,
+            )
+            outcome = await handle.result()
+            if not isinstance(outcome, MailServerStatusOutcome):
+                raise RuntimeError("unexpected mail server status result")
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Mail server status is temporarily unavailable",
+                headers={"Retry-After": "5"},
+            ) from exc
+        return _mail_status_payload(
+            principal,
+            environment_status=outcome.environment_status,
+            runtime_status=outcome.runtime_status,
+            healthy=outcome.healthy,
+            restarting=False,
+            detail=outcome.detail,
+            error_code=outcome.error_code,
+            error_message=outcome.error_message,
+        )
+
+    @app.post("/api/mail/server/restart")
+    async def restart_mail_server(
+        principal: Principal = Depends(principal_dependency),  # noqa: B008
+    ) -> dict[str, Any]:
+        environment = registry.find_live_for_account(principal.account_id)
+        if environment is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="No mail environment exists for this account",
+            )
+        if environment.status not in (
+            MailEnvironmentStatus.READY,
+            MailEnvironmentStatus.FAILED,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Mail environment is {environment.status.value}",
+            )
+        workflow_id = _mail_restart_workflow_id(principal)
+        client = await _temporal()
+        try:
+            await client.start_workflow(
+                RestartMailServerWorkflow.run,
+                RestartMailServerInput(account_id=principal.account_id),
+                id=workflow_id,
+                task_queue=config.temporal_task_queue,
+                id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+            )
+            status_value = "restarting"
+        except WorkflowAlreadyStartedError:
+            status_value = "already_restarting"
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Mail server restart is temporarily unavailable",
+                headers={"Retry-After": "5"},
+            ) from exc
+        return {"workflow_id": workflow_id, "status": status_value}
 
     @app.get("/api/connectors", response_model=list[ConnectorGrantModel])
     def list_connectors(

@@ -20,6 +20,9 @@ from rosalind_control_plane.application.ports.mail_runtime import (
     RuntimeSpec,
     RuntimeStatus,
 )
+from rosalind_control_plane.application.ports.source_credentials import (
+    SourceCredentialProvisionSpec,
+)
 from rosalind_control_plane.application.ports.stalwart import (
     StalwartIdentity,
     StalwartPlan,
@@ -180,6 +183,8 @@ class FakeRuntime:
         self.calls: list[tuple[str, ...]] = []
         self.oneshot_exit = oneshot_exit
         self.healthy = healthy
+        self.running = healthy
+        self.status_detail: str | None = None
 
     def ensure_network(self, network_name: str) -> None:
         self.calls.append(("network", network_name))
@@ -202,6 +207,8 @@ class FakeRuntime:
 
     def start(self, runtime_ref: str) -> None:
         self.calls.append(("start", runtime_ref))
+        self.running = True
+        self.status_detail = None
 
     def stop(self, runtime_ref: str) -> None:
         self.calls.append(("stop", runtime_ref))
@@ -216,7 +223,11 @@ class FakeRuntime:
         self.calls.append(("remove-volume", volume_name))
 
     def status(self, runtime_ref: str) -> RuntimeStatus:
-        return RuntimeStatus(running=self.healthy, healthy=self.healthy)
+        return RuntimeStatus(
+            running=self.running,
+            healthy=self.healthy if self.running else False,
+            detail=self.status_detail,
+        )
 
     def run_oneshot(self, spec: OneShotSpec) -> int:
         self.calls.append(("oneshot", spec.name))
@@ -238,11 +249,30 @@ class FakeConfigurator:
             config_path="/tmp/config.json",
             plan_path="/tmp/plan.ndjson",
             config_ref=f"config/{environment_id.hex}",
-            container_environment={"A": "1"},
-            recovery_environment={"B": "2"},
+            container_environment={
+                "A": "1",
+                "STALWART_ADMIN_PASSWORD": "admin-password",
+            },
+            recovery_environment={
+                "B": "2",
+                "STALWART_ADMIN_PASSWORD": "admin-password",
+            },
             cli_environment={"C": "3"},
             mounts={},
         )
+
+
+class FakeSourceCredentials:
+    def __init__(self) -> None:
+        self.specs: list[SourceCredentialProvisionSpec] = []
+        self.revoked: list[tuple[uuid.UUID, uuid.UUID]] = []
+
+    def ensure(self, spec: SourceCredentialProvisionSpec) -> str:
+        self.specs.append(spec)
+        return f"source/{spec.environment_id}/{spec.account_id}"
+
+    def revoke(self, *, environment_id: uuid.UUID, account_id: uuid.UUID) -> None:
+        self.revoked.append((environment_id, account_id))
 
 
 class IncrementingClock:
@@ -272,6 +302,7 @@ def _service(
     registry: FakeRegistry | None = None,
     persistence: FakePersistence | None = None,
     runtime: FakeRuntime | None = None,
+    source_credentials: FakeSourceCredentials | None = None,
     readiness_timeout: float = 5.0,
 ) -> tuple[MailProvisioningService, FakeRegistry, FakePersistence, FakeRuntime]:
     registry = registry or FakeRegistry()
@@ -292,6 +323,7 @@ def _service(
         readiness_poll_seconds=0.1,
         clock=IncrementingClock(),
         sleep=lambda _: None,
+        source_credentials=source_credentials,
     )
     return service, registry, persistence, runtime
 
@@ -561,3 +593,118 @@ def test_upgrade_is_noop_once_config_is_current() -> None:
 
     assert result.config_version == CURRENT_MAIL_CONFIG_VERSION
     assert runtime.calls == []
+
+
+def test_runtime_status_reports_running_and_stopped() -> None:
+    service, _, _, runtime = _service()
+    environment = service.provision(_request())
+
+    running = service.runtime_status(environment.environment_id)
+    assert running.running is True
+    assert running.healthy is True
+
+    runtime.running = False
+    runtime.status_detail = "exited"
+    stopped = service.runtime_status(environment.environment_id)
+    assert stopped.running is False
+    assert stopped.detail == "exited"
+
+
+def test_runtime_status_reports_missing_for_non_ready_environment() -> None:
+    service, registry, _, _ = _service()
+    environment = service.provision(_request())
+    registry.environments[environment.environment_id] = replace(
+        environment, status=MailEnvironmentStatus.SUSPENDED
+    )
+
+    status = service.runtime_status(environment.environment_id)
+
+    assert status.running is False
+    assert status.detail == "suspended"
+
+
+def test_restart_starts_stopped_container_without_recreating() -> None:
+    service, _, persistence, runtime = _service()
+    environment = service.provision(_request())
+    runtime.running = False
+    runtime.status_detail = "exited"
+    runtime.calls.clear()
+
+    restarted = service.restart(environment.environment_id, _request().identity)
+
+    assert restarted.status is MailEnvironmentStatus.READY
+    assert ("start", environment.runtime_ref or "") in runtime.calls
+    assert not any(call[0] == "container" for call in runtime.calls)
+    assert not any(call[0] == "oneshot" for call in runtime.calls)
+    assert persistence.provisioned.count(environment.environment_id) == 2
+
+
+def test_restart_recreates_missing_container_preserving_persistence() -> None:
+    service, _, persistence, runtime = _service()
+    environment = service.provision(_request())
+    runtime.running = False
+    runtime.status_detail = "missing"
+    runtime.calls.clear()
+
+    restarted = service.restart(environment.environment_id, _request().identity)
+
+    name = "rosalind-mail-" + environment.environment_id.hex
+    assert restarted.status is MailEnvironmentStatus.READY
+    assert ("remove", name) in runtime.calls
+    assert ("container", name) in runtime.calls
+    assert ("oneshot", name + "-provision") in runtime.calls
+    assert persistence.provisioned.count(environment.environment_id) == 2
+    assert not any(call[0] == "volume-remove" for call in runtime.calls)
+
+
+def test_restart_recovers_failed_environment() -> None:
+    service, registry, _, runtime = _service()
+    environment = service.provision(_request())
+    registry.environments[environment.environment_id] = replace(
+        environment, status=MailEnvironmentStatus.FAILED
+    )
+    runtime.running = False
+    runtime.status_detail = "missing"
+    runtime.calls.clear()
+
+    restarted = service.restart(environment.environment_id, _request().identity)
+
+    assert restarted.status is MailEnvironmentStatus.READY
+
+
+def test_restart_rejects_suspended_environment() -> None:
+    service, _, _, _ = _service()
+    environment = service.provision(_request())
+    service.suspend(environment.environment_id)
+
+    with pytest.raises(MailProvisioningError):
+        service.restart(environment.environment_id, _request().identity)
+
+
+def test_ensure_source_credentials_starts_temporary_recovery_container() -> None:
+    credentials = FakeSourceCredentials()
+    service, _, _, runtime = _service(source_credentials=credentials)
+    environment = service.provision(_request())
+    runtime.calls.clear()
+    data_environment_id = uuid.uuid4()
+
+    service.ensure_source_credentials(
+        environment.environment_id,
+        data_environment_id,
+        _request().identity,
+    )
+
+    recovery_name = "rosalind-mail-" + environment.environment_id.hex + "-recovery"
+    spec = credentials.specs[-1]
+    assert spec.environment_id == data_environment_id
+    assert spec.endpoint == f"http://{recovery_name}:8080"
+    assert spec.admin_username == "admin"
+    assert spec.admin_password == "admin-password"
+    assert ("container", recovery_name) in runtime.calls
+    assert ("remove", recovery_name) in runtime.calls
+    assert ("remove-volume", f"{recovery_name}-data") in runtime.calls
+    assert not any(
+        call[0] == "start"
+        and call[1] == f"ref-rosalind-mail-{environment.environment_id.hex}"
+        for call in runtime.calls
+    )

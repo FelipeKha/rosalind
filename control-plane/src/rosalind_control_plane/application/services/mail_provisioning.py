@@ -32,6 +32,7 @@ from rosalind_control_plane.application.ports.mail_runtime import (
     OneShotSpec,
     RuntimeProvisioner,
     RuntimeSpec,
+    RuntimeStatus,
 )
 from rosalind_control_plane.application.ports.source_credentials import (
     SourceCredentialProvisioner,
@@ -40,6 +41,7 @@ from rosalind_control_plane.application.ports.source_credentials import (
 from rosalind_control_plane.application.ports.stalwart import (
     StalwartConfigurator,
     StalwartIdentity,
+    StalwartPlan,
     StalwartRelay,
     StalwartTlsMaterial,
 )
@@ -337,22 +339,6 @@ class MailProvisioningService:
         self._wait_ready(handle.runtime_ref)
         self._probe_lmtp(names, labels)
 
-        if self._source_credentials is not None:
-            self._source_credentials.ensure(
-                SourceCredentialProvisionSpec(
-                    environment_id=environment.environment_id,
-                    account_id=environment.account_id,
-                    network_name=names.network,
-                    endpoint=f"http://{names.container}:8080",
-                    admin_username="admin",
-                    admin_password=plan.container_environment[
-                        "STALWART_ADMIN_PASSWORD"
-                    ],
-                    account_name=identity.username,
-                    domain=identity.domain,
-                )
-            )
-
         self._registry.update_details(
             environment.environment_id,
             ProvisioningDetails(
@@ -378,6 +364,108 @@ class MailProvisioningService:
             environment.environment_id, MailEnvironmentStatus.READY
         )
 
+    def ensure_source_credentials(
+        self,
+        environment_id: uuid.UUID,
+        data_environment_id: uuid.UUID,
+        identity: StalwartIdentity,
+    ) -> None:
+        """Ensure the JMAP app password for an existing environment.
+
+        Stalwart's permanent admin is OIDC-only; the ``admin`` account has no
+        password in normal mode. App-password management is therefore performed
+        against a short-lived recovery-mode container using the recovery admin
+        credential, without stopping or replacing the normal mail container.
+        """
+        if self._source_credentials is None:
+            return
+        environment = self._registry.get(environment_id)
+        if environment.status not in (
+            MailEnvironmentStatus.READY,
+            MailEnvironmentStatus.FAILED,
+        ):
+            raise MailProvisioningError(
+                f"mail environment {environment_id} is {environment.status.value} "
+                "and cannot provision source credentials"
+            )
+        names = _Names(self._prefix, environment.environment_id)
+        labels = self._labels(environment)
+        persistence = self._persistence.provision(
+            environment_id=environment.environment_id
+        )
+        certificate = self._pki.ensure_server_certificate(
+            environment_id=environment.environment_id,
+            common_name=names.container,
+        )
+        relay = self._relay_credentials.ensure(
+            environment_id=environment.environment_id
+        )
+        plan = self._configurator.render(
+            environment_id=environment.environment_id,
+            persistence=persistence,
+            identity=identity,
+            recovery_endpoint=f"http://{names.recovery}:8080",
+            tls=StalwartTlsMaterial(
+                certificate_path=certificate.certificate_path,
+                private_key_path=certificate.private_key_path,
+                client_ca_path=self._pki.ca_certificate_path(),
+            ),
+            relay=StalwartRelay(
+                host=self._egress_host,
+                port=self._egress_port,
+                username=relay.username,
+                password=relay.password,
+            ),
+        )
+        recovery_volume = f"{names.recovery}-data"
+        self._runtime.ensure_network(names.network)
+        self._runtime.ensure_volume(recovery_volume)
+        try:
+            recovery = self._runtime.ensure_container(
+                self._spec(
+                    environment,
+                    names,
+                    plan.config_path,
+                    plan.recovery_environment,
+                    labels,
+                    container_name=names.recovery,
+                    extra_mounts=plan.mounts,
+                    volume_name=recovery_volume,
+                )
+            )
+            self._runtime.start(recovery.runtime_ref)
+            self._wait_ready(recovery.runtime_ref)
+            self._ensure_source_credential(
+                environment, data_environment_id, identity, names, plan
+            )
+        finally:
+            self._runtime.remove(names.recovery)
+            self._runtime.remove_volume(recovery_volume)
+        self.ensure_route(environment)
+
+    def _ensure_source_credential(
+        self,
+        environment: MailEnvironment,
+        data_environment_id: uuid.UUID,
+        identity: StalwartIdentity,
+        names: _Names,
+        plan: StalwartPlan,
+    ) -> None:
+        if self._source_credentials is None:
+            return
+        self._source_credentials.ensure(
+            SourceCredentialProvisionSpec(
+                environment_id=data_environment_id,
+                account_id=environment.account_id,
+                network_name=names.network,
+                endpoint=f"http://{names.recovery}:8080",
+                admin_username="admin",
+                admin_password=plan.recovery_environment["STALWART_ADMIN_PASSWORD"],
+                account_name=identity.username,
+                domain=identity.domain,
+            )
+        )
+
     def _mark_failed(self, environment: MailEnvironment, exc: Exception) -> None:
         self._registry.record_readiness(
             environment.environment_id, ok=False, at=datetime.now(UTC)
@@ -388,6 +476,80 @@ class MailProvisioningService:
             failure_code=type(exc).__name__,
             failure_message=str(exc)[:500],
         )
+
+    def runtime_status(self, environment_id: uuid.UUID) -> RuntimeStatus:
+        """Inspect the current runtime state without changing it."""
+        environment = self._registry.get(environment_id)
+        if environment.status is not MailEnvironmentStatus.READY:
+            return RuntimeStatus(
+                running=False,
+                healthy=False,
+                detail=environment.status.value,
+            )
+        names = _Names(self._prefix, environment.environment_id)
+        return self._runtime.status(environment.runtime_ref or names.container)
+
+    def restart(
+        self,
+        environment_id: uuid.UUID,
+        identity: StalwartIdentity,
+        *,
+        operation_id: str | None = None,
+    ) -> MailEnvironment:
+        """Start, or recreate, an existing environment preserving its data."""
+        environment = self._registry.get(environment_id)
+        if environment.status not in (
+            MailEnvironmentStatus.READY,
+            MailEnvironmentStatus.FAILED,
+        ):
+            raise MailProvisioningError(
+                f"mail environment {environment_id} is {environment.status.value} "
+                "and cannot be restarted"
+            )
+
+        names = _Names(self._prefix, environment.environment_id)
+        labels = self._labels(environment)
+        current = self._runtime.status(environment.runtime_ref or names.container)
+        if environment.status is MailEnvironmentStatus.READY and current.running:
+            self.ensure_route(environment)
+            self._registry.record_readiness(
+                environment_id, ok=current.healthy, at=datetime.now(UTC)
+            )
+            return self._registry.get(environment_id)
+
+        if environment.runtime_ref is not None and current.detail != "missing":
+            # Make sure the per-user mail database, role, buckets and secrets
+            # exist before starting the existing container.
+            self._persistence.provision(environment_id=environment.environment_id)
+            try:
+                self._runtime.start(environment.runtime_ref)
+                self._wait_ready(environment.runtime_ref)
+                self.ensure_route(environment)
+                self._registry.record_readiness(
+                    environment_id, ok=True, at=datetime.now(UTC)
+                )
+                self._registry.update_status(
+                    environment_id, MailEnvironmentStatus.READY
+                )
+                return self._registry.get(environment_id)
+            except Exception:
+                logger.warning(
+                    "mail_runtime_start_failed_recreating",
+                    extra={"environment_id": str(environment_id)},
+                )
+
+        # Missing/unrecoverable container: recreate it while keeping the same
+        # persistent volume and database. Stale containers are removed first so
+        # deterministic names can be reused.
+        self._remove_containers(names)
+        try:
+            self._apply(environment, identity, names, labels)
+        except Exception as exc:
+            self._mark_failed(environment, exc)
+            raise MailProvisioningError(
+                f"mail environment {environment_id} restart failed"
+            ) from exc
+        return self._registry.get(environment_id)
 
     def suspend(self, environment_id: uuid.UUID) -> MailEnvironment:
         environment = self._registry.get(environment_id)
@@ -462,6 +624,7 @@ class MailProvisioningService:
         *,
         container_name: str,
         extra_mounts: Mapping[str, Mapping[str, str]] | None = None,
+        volume_name: str | None = None,
     ) -> RuntimeSpec:
         container_env = dict(container_environment)
         mounts: dict[str, dict[str, str]] = {
@@ -476,7 +639,7 @@ class MailProvisioningService:
         return RuntimeSpec(
             environment_id=environment.environment_id,
             container_name=container_name,
-            volume_name=names.volume,
+            volume_name=volume_name or names.volume,
             network_name=names.network,
             image=self._image,
             config_path=config_path,

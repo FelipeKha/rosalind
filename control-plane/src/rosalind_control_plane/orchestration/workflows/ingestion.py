@@ -43,6 +43,7 @@ class PrepareIngestionWorkflow:
             ensure_source_credential,
             EnsureSourceCredentialInput(
                 account_id=request.account_id,
+                environment_id=environment.environment_id,
                 mail_address=request.mail_address,
             ),
             start_to_close_timeout=timedelta(minutes=5),

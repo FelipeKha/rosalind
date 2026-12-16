@@ -6,6 +6,7 @@ The app is a client-side-only static export (`output: "export"`). It uses the
 public `rosalind-web` Keycloak client, handles mailbox onboarding, and then
 shows the RAG workspace:
 
+- Mail server runtime status and manual restart (`/api/mail/server/*`)
 - LLM connection status (`/api/rag/v1/llm/status`)
 - Email ingestion button and progress (`/api/ingestion/*`,
   `/api/retrieval/v1/ingestion/status`)

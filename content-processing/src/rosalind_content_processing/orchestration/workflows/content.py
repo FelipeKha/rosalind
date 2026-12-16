@@ -7,6 +7,7 @@ Process one captured email, or purge derived content on permanent deletion.
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Any
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -42,7 +43,7 @@ _RETRY = RetryPolicy(
 @workflow.defn
 class ProcessEmailWorkflow:
     @workflow.run
-    async def run(self, event: dict[str, object]) -> ProcessActivityOutcome:
+    async def run(self, event: dict[str, Any]) -> ProcessActivityOutcome:
         decoded = decode_event(event)
         if decoded.envelope.event_type is not EventType.SOURCE_EMAIL_RAW_CAPTURED:
             raise ValueError(f"unexpected event {decoded.envelope.event_type}")
@@ -76,7 +77,7 @@ class ProcessEmailWorkflow:
 @workflow.defn
 class DeleteEmailContentWorkflow:
     @workflow.run
-    async def run(self, event: dict[str, object]) -> None:
+    async def run(self, event: dict[str, Any]) -> None:
         decoded = decode_event(event)
         if decoded.envelope.event_type is not EventType.SOURCE_EMAIL_DESTROYED:
             raise ValueError(f"unexpected event {decoded.envelope.event_type}")

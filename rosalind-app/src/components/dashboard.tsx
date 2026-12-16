@@ -5,6 +5,7 @@ import type Keycloak from "keycloak-js";
 
 import { IngestionCard } from "@/components/ingestion-card";
 import { LlmStatusCard } from "@/components/llm-status-card";
+import { MailServerCard } from "@/components/mail-server-card";
 import { RagChat } from "@/components/rag-chat";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -68,7 +69,11 @@ export function Dashboard({
         </CardHeader>
         <CardContent />
       </Card>
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+        <MailServerCard
+          keycloak={keycloak}
+          onSessionExpired={onSessionExpired}
+        />
         <LlmStatusCard
           keycloak={keycloak}
           onSessionExpired={onSessionExpired}

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import uuid
-from pathlib import Path
 
 from temporalio import activity
 from temporalio.client import Client
@@ -17,18 +16,12 @@ from rosalind_control_plane.adapters.outbound.control_mail_environments import (
 from rosalind_control_plane.adapters.outbound.control_registry import (
     ControlEnvironmentRegistry,
 )
-from rosalind_control_plane.adapters.outbound.docker_runtime import (
-    DockerRuntimeProvisioner,
-)
-from rosalind_control_plane.adapters.outbound.file_secrets import FileSecretStore
 from rosalind_control_plane.adapters.outbound.s3_admin import S3BucketAdmin
-from rosalind_control_plane.adapters.outbound.stalwart_source_credentials import (
-    StalwartSourceCredentialProvisioner,
+from rosalind_control_plane.application.ports.stalwart import StalwartIdentity
+from rosalind_control_plane.composition import (
+    build_data_environment_provisioner,
+    build_mail_provisioning_service,
 )
-from rosalind_control_plane.application.ports.source_credentials import (
-    SourceCredentialProvisionSpec,
-)
-from rosalind_control_plane.composition import build_data_environment_provisioner
 from rosalind_control_plane.config import Settings, settings
 from rosalind_control_plane.domain.mail import MailEnvironmentStatus
 from rosalind_control_plane.orchestration.contracts import (
@@ -114,7 +107,7 @@ def ensure_source_credential(
     source_registry = ControlEnvironmentRegistry(config.control_database_url)
     if (
         source_registry.get_source_credential(
-            environment.environment_id, request.account_id
+            request.environment_id, request.account_id
         )
         is not None
     ):
@@ -123,37 +116,24 @@ def ensure_source_credential(
             status="existing",
         )
 
-    local_part, separator, domain = request.mail_address.strip().lower().partition("@")
+    identity_record = registry.mail_identity_for_account(request.account_id)
+    if identity_record is None:
+        raise RuntimeError("account mailbox identity is missing")
+    mail_address, issuer = identity_record
+    local_part, separator, domain = mail_address.strip().lower().partition("@")
     if not separator or domain != config.mail_domain:
         raise RuntimeError("account mail address does not match the mail domain")
 
-    secrets = FileSecretStore(Path(config.secret_root))
-    admin_password = secrets.get(f"mail/{environment.environment_id}/stalwart-admin")
-    adapter = StalwartSourceCredentialProvisioner(
-        runtime=DockerRuntimeProvisioner(),
-        registry=source_registry,
-        secrets=secrets,
-        image=config.mail_probe_image,
-        work_root=Path(config.mail_source_credential_work_root),
-        allowed_ips=tuple(
-            part.strip()
-            for part in config.mail_source_allowed_ips.split(",")
-            if part.strip()
-        ),
-        timeout_seconds=config.mail_oneshot_timeout_seconds,
-    )
-    base = f"{config.mail_container_prefix}-{environment.environment_id.hex}"
-    adapter.ensure(
-        SourceCredentialProvisionSpec(
-            environment_id=environment.environment_id,
-            account_id=request.account_id,
-            network_name=f"{base}-net",
-            endpoint=f"http://{base}:8080",
-            admin_username="admin",
-            admin_password=admin_password,
-            account_name=local_part,
+    service = build_mail_provisioning_service(config)
+    service.ensure_source_credentials(
+        environment.environment_id,
+        request.environment_id,
+        StalwartIdentity(
             domain=domain,
-        )
+            username=local_part,
+            issuer_url=issuer,
+            audience=config.mail_audience,
+        ),
     )
     logger.info(
         "source_credential_ready",

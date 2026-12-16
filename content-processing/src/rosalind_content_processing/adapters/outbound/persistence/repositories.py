@@ -11,6 +11,7 @@ import uuid
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete, or_, select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from rosalind_content_processing.adapters.outbound.persistence import models
@@ -68,18 +69,32 @@ class ProfileRepository:
         ).first()
         if row is not None:
             return row.id
-        row = models.ProcessingProfile(
-            fingerprint=spec.fingerprint,
-            parser_name=spec.parser_name,
-            parser_version=spec.parser_version,
-            html_normaliser_version=spec.html_normaliser_version,
-            body_selection_version=spec.body_selection_version,
-            attachment_extractor_versions=dict(spec.attachment_extractor_versions),
-            limits=dict(spec.limits),
+        inserted = self._session.scalar(
+            pg_insert(models.ProcessingProfile)
+            .values(
+                id=uuid.uuid4(),
+                fingerprint=spec.fingerprint,
+                parser_name=spec.parser_name,
+                parser_version=spec.parser_version,
+                html_normaliser_version=spec.html_normaliser_version,
+                body_selection_version=spec.body_selection_version,
+                attachment_extractor_versions=dict(spec.attachment_extractor_versions),
+                limits=dict(spec.limits),
+                created_at=utcnow(),
+            )
+            .on_conflict_do_nothing(index_elements=["fingerprint"])
+            .returning(models.ProcessingProfile.id)
         )
-        self._session.add(row)
-        self._session.flush()
-        return row.id
+        if inserted is not None:
+            return inserted
+        existing = self._session.scalars(
+            select(models.ProcessingProfile).where(
+                models.ProcessingProfile.fingerprint == spec.fingerprint
+            )
+        ).first()
+        if existing is None:
+            raise LookupError("processing profile disappeared during creation")
+        return existing.id
 
     def get_by_fingerprint(self, fingerprint: str) -> uuid.UUID | None:
         row = self._session.scalars(

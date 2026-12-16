@@ -15,6 +15,7 @@ from rosalind_contracts import (
     verify_indexing_source_email_columns,
 )
 from sqlalchemy import delete, or_, select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from rosalind_indexing.application.ports.persistence import (
@@ -44,16 +45,30 @@ class ProfileRepository:
         ).first()
         if row is not None:
             return row.id
-        row = models.ChunkingProfile(
-            name=spec.name,
-            version=spec.version,
-            resource_type=spec.resource_type,
-            configuration=dict(spec.configuration),
-            configuration_hash=spec.configuration_hash,
+        inserted = self._session.scalar(
+            pg_insert(models.ChunkingProfile)
+            .values(
+                id=uuid.uuid4(),
+                name=spec.name,
+                version=spec.version,
+                resource_type=spec.resource_type,
+                configuration=dict(spec.configuration),
+                configuration_hash=spec.configuration_hash,
+                created_at=utcnow(),
+            )
+            .on_conflict_do_nothing(index_elements=["configuration_hash"])
+            .returning(models.ChunkingProfile.id)
         )
-        self._session.add(row)
-        self._session.flush()
-        return row.id
+        if inserted is not None:
+            return inserted
+        existing = self._session.scalars(
+            select(models.ChunkingProfile).where(
+                models.ChunkingProfile.configuration_hash == spec.configuration_hash
+            )
+        ).first()
+        if existing is None:
+            raise LookupError("chunking profile disappeared during creation")
+        return existing.id
 
     def get_or_create_embedding(self, spec: EmbeddingProfileSpec) -> uuid.UUID:
         space = spec.space
@@ -65,21 +80,36 @@ class ProfileRepository:
         ).first()
         if row is not None:
             return row.id
-        row = models.EmbeddingProfile(
-            name=spec.name,
-            model_name=space.model_id,
-            model_revision=space.revision,
-            tokenizer_revision=spec.tokenizer_revision,
-            dimensions=space.dimension,
-            dtype=space.dtype,
-            distance_metric="cosine",
-            normalization="unit" if space.normalized else "none",
-            configuration={"column": space.column},
-            status="active",
+        inserted = self._session.scalar(
+            pg_insert(models.EmbeddingProfile)
+            .values(
+                id=uuid.uuid4(),
+                name=spec.name,
+                model_name=space.model_id,
+                model_revision=space.revision,
+                tokenizer_revision=spec.tokenizer_revision,
+                dimensions=space.dimension,
+                dtype=space.dtype,
+                distance_metric="cosine",
+                normalization="unit" if space.normalized else "none",
+                configuration={"column": space.column},
+                status="active",
+                created_at=utcnow(),
+            )
+            .on_conflict_do_nothing(index_elements=["name", "model_revision"])
+            .returning(models.EmbeddingProfile.id)
         )
-        self._session.add(row)
-        self._session.flush()
-        return row.id
+        if inserted is not None:
+            return inserted
+        existing = self._session.scalars(
+            select(models.EmbeddingProfile).where(
+                models.EmbeddingProfile.name == spec.name,
+                models.EmbeddingProfile.model_revision == space.revision,
+            )
+        ).first()
+        if existing is None:
+            raise LookupError("embedding profile disappeared during creation")
+        return existing.id
 
     def ensure_active(
         self,
@@ -90,14 +120,16 @@ class ProfileRepository:
     ) -> None:
         # Explicit activation only: a new profile built by a backfill does not
         # become active merely because it indexed its first resource.
-        row = self._session.get(models.ActiveProfile, resource_type)
-        if row is None:
-            row = models.ActiveProfile(
+        self._session.execute(
+            pg_insert(models.ActiveProfile)
+            .values(
                 resource_type=resource_type,
                 chunking_profile_id=chunking_profile_id,
                 embedding_profile_id=embedding_profile_id,
+                updated_at=utcnow(),
             )
-            self._session.add(row)
+            .on_conflict_do_nothing(index_elements=["resource_type"])
+        )
         self._session.flush()
 
     def set_active(
@@ -107,17 +139,23 @@ class ProfileRepository:
         chunking_profile_id: uuid.UUID,
         embedding_profile_id: uuid.UUID,
     ) -> None:
-        row = self._session.get(models.ActiveProfile, resource_type)
-        if row is None:
-            row = models.ActiveProfile(
+        self._session.execute(
+            pg_insert(models.ActiveProfile)
+            .values(
                 resource_type=resource_type,
                 chunking_profile_id=chunking_profile_id,
                 embedding_profile_id=embedding_profile_id,
+                updated_at=utcnow(),
             )
-            self._session.add(row)
-        else:
-            row.chunking_profile_id = chunking_profile_id
-            row.embedding_profile_id = embedding_profile_id
+            .on_conflict_do_update(
+                index_elements=["resource_type"],
+                set_={
+                    "chunking_profile_id": chunking_profile_id,
+                    "embedding_profile_id": embedding_profile_id,
+                    "updated_at": utcnow(),
+                },
+            )
+        )
         self._session.flush()
 
 

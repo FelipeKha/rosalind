@@ -93,7 +93,7 @@ class Settings(BaseSettings):
     )
     # Comma-separated CIDRs allowed to use the source app password (normally
     # the environment's gateway address range).
-    mail_source_allowed_ips: str = ""
+    mail_source_allowed_ips: str = "172.16.0.0/12"
     # Internal mail PKI used for mTLS between Postfix ingress and each
     # environment's LMTP listener. Private keys stay under this root.
     mail_pki_root: str = str(Path.home() / ".rosalind" / "mail" / "pki")

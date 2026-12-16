@@ -10,6 +10,7 @@ reference, never a password.
 from __future__ import annotations
 
 import uuid
+from functools import lru_cache
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
@@ -91,6 +92,11 @@ _SELECT_MAIL_ENVIRONMENT = text(
 )
 
 
+@lru_cache(maxsize=32)
+def _engine_for_url(control_database_url: str) -> Engine:
+    return create_engine(control_database_url, pool_pre_ping=True)
+
+
 def _account_status(value: object) -> AccountStatus:
     try:
         return AccountStatus(str(value))
@@ -110,7 +116,7 @@ class ControlAccountRepository:
         dev_issuer: str = "local",
         dev_account_id: uuid.UUID | None = None,
     ) -> None:
-        self._engine = engine or create_engine(control_database_url, pool_pre_ping=True)
+        self._engine = engine or _engine_for_url(control_database_url)
         self._provision = provision
         self._dev_issuer = dev_issuer
         self._dev_account_id = dev_account_id
@@ -201,7 +207,7 @@ class ControlEnvironmentRepository:
         control_database_url: str,
         engine: Engine | None = None,
     ) -> None:
-        self._engine = engine or create_engine(control_database_url, pool_pre_ping=True)
+        self._engine = engine or _engine_for_url(control_database_url)
 
     def resolve_active_database(self, environment_id: uuid.UUID) -> str:
         """Return an active environment's database locator.
@@ -317,7 +323,7 @@ class ControlMailEnvironmentRepository:
         control_database_url: str,
         engine: Engine | None = None,
     ) -> None:
-        self._engine = engine or create_engine(control_database_url, pool_pre_ping=True)
+        self._engine = engine or _engine_for_url(control_database_url)
 
     def resolve_ready(self, account_id: uuid.UUID) -> ResolvedMailEnvironment:
         with self._engine.connect() as connection:

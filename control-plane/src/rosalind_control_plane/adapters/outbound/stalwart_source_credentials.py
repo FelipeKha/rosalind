@@ -184,8 +184,10 @@ class StalwartSourceCredentialProvisioner:
         elif status == "exists":
             self._register(spec, secret_ref, result.get("id"))
         else:
+            detail = result.get("error")
+            suffix = f": {detail}" if isinstance(detail, str) and detail else ""
             raise SourceCredentialError(
-                f"source credential provisioning failed ({status})"
+                f"source credential provisioning failed ({status}{suffix})"
             )
         return secret_ref
 

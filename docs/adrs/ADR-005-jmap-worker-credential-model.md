@@ -81,6 +81,10 @@ Validated against the pinned image:
   subsequent `get` calls mask it. The control plane therefore creates the
   credential once (idempotently, keyed by description), stores the secret in the
   secret store, and never re-reads it.
+- The normal `admin` account has no password (authentication is delegated to the
+  OIDC directory). App-password provisioning therefore runs against a
+  short-lived recovery-mode Stalwart container using the recovery admin
+  credential; the normal mail container is never modified or stopped for this.
 
 ## Consequences
 

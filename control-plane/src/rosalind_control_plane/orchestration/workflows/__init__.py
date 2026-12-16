@@ -11,6 +11,10 @@ from rosalind_control_plane.orchestration.workflows.mail import (
     ResumeMailEnvironmentWorkflow,
     SuspendMailEnvironmentWorkflow,
 )
+from rosalind_control_plane.orchestration.workflows.mail_server import (
+    InspectMailServerWorkflow,
+    RestartMailServerWorkflow,
+)
 from rosalind_control_plane.orchestration.workflows.migrations import (
     DatabaseMigrationWorkflow,
     MigrationReleaseWorkflow,
@@ -22,10 +26,12 @@ from rosalind_control_plane.orchestration.workflows.reconcile import (
 __all__ = [
     "DatabaseMigrationWorkflow",
     "DeleteMailEnvironmentWorkflow",
+    "InspectMailServerWorkflow",
     "MigrationReleaseWorkflow",
     "PrepareIngestionWorkflow",
     "ProvisionMailEnvironmentWorkflow",
     "ReconcileMailEnvironmentsWorkflow",
+    "RestartMailServerWorkflow",
     "ResumeMailEnvironmentWorkflow",
     "SuspendMailEnvironmentWorkflow",
 ]

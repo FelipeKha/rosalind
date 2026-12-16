@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from typing import Any
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -56,7 +57,7 @@ _RETRY = RetryPolicy(
 @workflow.defn
 class IndexContentWorkflow:
     @workflow.run
-    async def run(self, event: dict[str, object]) -> IndexContentOutcome:
+    async def run(self, event: dict[str, Any]) -> IndexContentOutcome:
         decoded = decode_event(event)
         if decoded.envelope.event_type is not EventType.CONTENT_READY:
             raise ValueError(f"unexpected event {decoded.envelope.event_type}")
@@ -93,7 +94,7 @@ class IndexContentWorkflow:
 @workflow.defn
 class DeleteIndexedResourceWorkflow:
     @workflow.run
-    async def run(self, event: dict[str, object]) -> DeleteIndexedResourceOutcome:
+    async def run(self, event: dict[str, Any]) -> DeleteIndexedResourceOutcome:
         decoded = decode_event(event)
         if decoded.envelope.event_type is not EventType.CONTENT_RESOURCE_DELETED:
             raise ValueError(f"unexpected event {decoded.envelope.event_type}")
@@ -122,7 +123,7 @@ class ReindexWorkflow:
     """Backfill the configured profiles over existing extracted content."""
 
     @workflow.run
-    async def run(self, request: dict[str, object]) -> ReindexOutcome:
+    async def run(self, request: dict[str, Any]) -> ReindexOutcome:
         environment_id = _require_uuid(request, "environment_id")
         batch_size = _int(request, "batch_size", 50)
         after = _optional_uuid(request, "after")
@@ -190,7 +191,7 @@ class ReprocessEnvironmentWorkflow:
     """
 
     @workflow.run
-    async def run(self, request: dict[str, object]) -> ReprocessOutcome:
+    async def run(self, request: dict[str, Any]) -> ReprocessOutcome:
         environment_id = _require_uuid(request, "environment_id")
         migration_id = _require_uuid(request, "migration_id")
         batch_size = _int(request, "batch_size", 50)
@@ -233,7 +234,7 @@ class ReprocessEnvironmentWorkflow:
 @workflow.defn
 class ActivateProfilesWorkflow:
     @workflow.run
-    async def run(self, request: dict[str, object]) -> ActivateProfilesOutcome:
+    async def run(self, request: dict[str, Any]) -> ActivateProfilesOutcome:
         environment_id = _require_uuid(request, "environment_id")
         return await workflow.execute_activity(
             activate_profiles,
@@ -246,7 +247,7 @@ class ActivateProfilesWorkflow:
 @workflow.defn
 class ReconcileIndexingWorkflow:
     @workflow.run
-    async def run(self, request: dict[str, object]) -> ReconcileOutcome:
+    async def run(self, request: dict[str, Any]) -> ReconcileOutcome:
         environment_id = _require_uuid(request, "environment_id")
         return await workflow.execute_activity(
             reconcile_environment,

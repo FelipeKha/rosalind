@@ -52,6 +52,17 @@ export interface IngestionStatus {
   sync_status: string;
 }
 
+export interface MailServerStatus {
+  mail_address: string | null;
+  environment_status: string;
+  runtime_status: string;
+  healthy: boolean;
+  restarting: boolean;
+  detail: string | null;
+  error_code?: string | null;
+  error_message?: string | null;
+}
+
 export interface IngestionCounts {
   emails_captured: number;
   contents_extracted: number;

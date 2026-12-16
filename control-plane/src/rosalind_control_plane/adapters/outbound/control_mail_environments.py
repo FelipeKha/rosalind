@@ -13,6 +13,9 @@ from sqlalchemy.orm import Session
 from rosalind_control_plane.adapters.outbound.persistence.models import (
     MailEnvironment as MailEnvironmentRow,
 )
+from rosalind_control_plane.adapters.outbound.persistence.models import (
+    Principal as PrincipalRow,
+)
 from rosalind_control_plane.application.ports.mail_environments import (
     ProvisioningDetails,
 )
@@ -81,6 +84,24 @@ class ControlMailEnvironmentRegistry:
                 .limit(1)
             ).first()
             return None if row is None else _to_domain(row)
+
+    def mail_identity_for_account(
+        self, account_id: uuid.UUID
+    ) -> tuple[str, str] | None:
+        """Return ``(mail_address, issuer)`` for the account's mailbox, if any."""
+        with Session(self._engine) as session:
+            row = session.execute(
+                select(PrincipalRow.mail_address, PrincipalRow.issuer)
+                .where(
+                    PrincipalRow.account_id == account_id,
+                    PrincipalRow.mail_address.is_not(None),
+                )
+                .order_by(PrincipalRow.created_at)
+                .limit(1)
+            ).first()
+            if row is None or not row[0]:
+                return None
+            return str(row[0]), str(row[1])
 
     def list_ready(self) -> tuple[MailEnvironment, ...]:
         with Session(self._engine) as session:

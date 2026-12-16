@@ -89,6 +89,7 @@ class EnsureDataEnvironmentOutcome:
 @dataclass(frozen=True, slots=True)
 class EnsureSourceCredentialInput:
     account_id: uuid.UUID
+    environment_id: uuid.UUID
     mail_address: str
 
 
@@ -122,3 +123,23 @@ class PrepareIngestionOutcome:
     environment_id: uuid.UUID
     mail_environment_id: uuid.UUID
     sync_status: str
+
+
+@dataclass(frozen=True, slots=True)
+class MailServerStatusInput:
+    account_id: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class MailServerStatusOutcome:
+    environment_status: str
+    runtime_status: str
+    healthy: bool
+    detail: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RestartMailServerInput:
+    account_id: uuid.UUID

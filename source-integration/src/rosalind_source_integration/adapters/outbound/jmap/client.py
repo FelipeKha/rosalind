@@ -7,6 +7,7 @@ method that creates, updates, moves, or destroys mail is implemented here.
 from __future__ import annotations
 
 import logging
+import ssl
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
@@ -102,11 +103,25 @@ class JmapClient:
         self._max_get_batch = max(1, max_get_batch)
         self._max_message_bytes = max(1, max_message_bytes)
         certificate = (client_cert, client_key) if client_cert and client_key else None
+        verify: bool | ssl.SSLContext = verify_tls
+        if ca_bundle or certificate is not None:
+            context = (
+                ssl.create_default_context(cafile=ca_bundle)
+                if ca_bundle
+                else (
+                    ssl.create_default_context()
+                    if verify_tls
+                    else ssl._create_unverified_context()
+                )
+            )
+            if certificate is not None:
+                context.load_cert_chain(certfile=certificate[0], keyfile=certificate[1])
+            verify = context
         self._client = httpx.AsyncClient(
             auth=httpx.BasicAuth(username, password),
             timeout=httpx.Timeout(timeout_seconds),
-            verify=ca_bundle or verify_tls,
-            cert=certificate,
+            verify=verify,
+            cert=certificate if isinstance(verify, bool) else None,
             follow_redirects=True,
             transport=transport,
         )

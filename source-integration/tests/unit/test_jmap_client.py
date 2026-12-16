@@ -203,3 +203,35 @@ async def test_auth_failure_is_not_retryable() -> None:
             await client.discover()
     finally:
         await client.aclose()
+
+
+async def test_mtls_uses_explicit_ssl_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeContext:
+        def __init__(self) -> None:
+            self.cert_chain: tuple[str, str] | None = None
+
+        def load_cert_chain(self, *, certfile: str, keyfile: str) -> None:
+            self.cert_chain = (certfile, keyfile)
+
+    context = FakeContext()
+    monkeypatch.setattr(
+        "rosalind_source_integration.adapters.outbound.jmap.client.ssl."
+        "create_default_context",
+        lambda cafile=None: context,
+    )
+    client = JmapClient(
+        base_url="https://jmap-gateway:8089",
+        username="alice",
+        password="secret",
+        ca_bundle="/ca.pem",
+        client_cert="/client.pem",
+        client_key="/client-key.pem",
+        transport=httpx.MockTransport(lambda request: httpx.Response(200)),
+    )
+    try:
+        assert context.cert_chain == ("/client.pem", "/client-key.pem")
+        assert client is not None
+    finally:
+        await client.aclose()
