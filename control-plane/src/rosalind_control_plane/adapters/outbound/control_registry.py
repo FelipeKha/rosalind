@@ -49,6 +49,23 @@ class ControlEnvironmentRegistry:
             )
             session.commit()
 
+    def find_active_for_account(
+        self, account_id: uuid.UUID
+    ) -> tuple[uuid.UUID, str] | None:
+        with Session(self._engine) as session:
+            row = session.execute(
+                select(Environment.environment_id, Environment.database_name)
+                .where(
+                    Environment.user_id == account_id,
+                    Environment.status == "active",
+                )
+                .order_by(Environment.created_at)
+                .limit(1)
+            ).first()
+            if row is None:
+                return None
+            return uuid.UUID(str(row[0])), str(row[1])
+
     def set_status(self, environment_id: uuid.UUID, status: str) -> None:
         with Session(self._engine) as session:
             environment = session.get(Environment, environment_id)

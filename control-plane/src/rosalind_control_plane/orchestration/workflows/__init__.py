@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from rosalind_control_plane.orchestration.workflows.ingestion import (
+    PrepareIngestionWorkflow,
+)
 from rosalind_control_plane.orchestration.workflows.mail import (
     DeleteMailEnvironmentWorkflow,
     ProvisionMailEnvironmentWorkflow,
@@ -20,6 +23,7 @@ __all__ = [
     "DatabaseMigrationWorkflow",
     "DeleteMailEnvironmentWorkflow",
     "MigrationReleaseWorkflow",
+    "PrepareIngestionWorkflow",
     "ProvisionMailEnvironmentWorkflow",
     "ReconcileMailEnvironmentsWorkflow",
     "ResumeMailEnvironmentWorkflow",

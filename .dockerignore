@@ -14,3 +14,5 @@
 **/htmlcov
 .run
 **/node_modules
+**/.next
+rosalind-app/out

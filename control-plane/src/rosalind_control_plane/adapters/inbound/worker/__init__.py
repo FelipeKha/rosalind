@@ -24,11 +24,14 @@ from rosalind_control_plane.config import settings
 from rosalind_control_plane.logging import configure_logging
 from rosalind_control_plane.orchestration.activities import (
     delete_mail_environment,
+    ensure_data_environment,
+    ensure_source_credential,
     list_mail_signups,
     migrate_environment,
     provision_mail_environment,
     reconnect_ready_mail_routes,
     resume_mail_environment,
+    start_source_sync,
     suspend_mail_environment,
     upgrade_mail_environments,
 )
@@ -36,6 +39,7 @@ from rosalind_control_plane.orchestration.workflows import (
     DatabaseMigrationWorkflow,
     DeleteMailEnvironmentWorkflow,
     MigrationReleaseWorkflow,
+    PrepareIngestionWorkflow,
     ProvisionMailEnvironmentWorkflow,
     ReconcileMailEnvironmentsWorkflow,
     ResumeMailEnvironmentWorkflow,
@@ -97,6 +101,7 @@ async def run_worker() -> None:
                 MigrationReleaseWorkflow,
                 DatabaseMigrationWorkflow,
                 ProvisionMailEnvironmentWorkflow,
+                PrepareIngestionWorkflow,
                 SuspendMailEnvironmentWorkflow,
                 ResumeMailEnvironmentWorkflow,
                 DeleteMailEnvironmentWorkflow,
@@ -111,6 +116,9 @@ async def run_worker() -> None:
                 list_mail_signups,
                 reconnect_ready_mail_routes,
                 upgrade_mail_environments,
+                ensure_data_environment,
+                ensure_source_credential,
+                start_source_sync,
             ],
             activity_executor=executor,
         )

@@ -73,3 +73,52 @@ class MailEnvironmentOutcome:
     status: str
     error_code: str | None = None
     error_message: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class EnsureDataEnvironmentInput:
+    account_id: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class EnsureDataEnvironmentOutcome:
+    environment_id: uuid.UUID
+    database_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class EnsureSourceCredentialInput:
+    account_id: uuid.UUID
+    mail_address: str
+
+
+@dataclass(frozen=True, slots=True)
+class EnsureSourceCredentialOutcome:
+    mail_environment_id: uuid.UUID
+    status: str
+
+
+@dataclass(frozen=True, slots=True)
+class StartSourceSyncInput:
+    account_id: uuid.UUID
+    environment_id: uuid.UUID
+    poll_seconds: int = 300
+
+
+@dataclass(frozen=True, slots=True)
+class StartSourceSyncOutcome:
+    status: str
+
+
+@dataclass(frozen=True, slots=True)
+class PrepareIngestionInput:
+    account_id: uuid.UUID
+    mail_address: str
+    poll_seconds: int = 300
+
+
+@dataclass(frozen=True, slots=True)
+class PrepareIngestionOutcome:
+    environment_id: uuid.UUID
+    mail_environment_id: uuid.UUID
+    sync_status: str

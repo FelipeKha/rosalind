@@ -81,17 +81,17 @@ else
 	err "onboarding API is not reachable at ${APP_URL}"
 fi
 
-adapter=""
+app_html=""
 for _ in $(seq 1 5); do
-	if adapter=$("${CURL[@]}" "${APP_URL}/keycloak.js" 2>/dev/null); then
+	if app_html=$("${CURL[@]}" "${APP_URL}/" 2>/dev/null); then
 		break
 	fi
 	sleep 1
 done
-if [[ -n "$adapter" && "$adapter" == *"Keycloak"* && "$adapter" != *"<!DOCTYPE html>"* ]]; then
-	ok "onboarding app serves the vendored Keycloak adapter over HTTPS"
+if [[ -n "$app_html" && "$app_html" == *"_next/static"* ]]; then
+	ok "Rosalind UI static export is served over HTTPS"
 else
-	err "onboarding app is serving the SPA fallback instead of /keycloak.js"
+	err "Rosalind UI static export is not being served at ${APP_URL}/"
 fi
 
 if "${CURL[@]}" "${LANDING_URL}/" >/dev/null 2>&1; then

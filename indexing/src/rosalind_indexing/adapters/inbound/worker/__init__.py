@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
 from temporalio.client import Client
 from temporalio.worker import Worker
@@ -42,41 +43,44 @@ async def run_worker() -> None:
         settings.temporal_address,
         namespace=settings.temporal_namespace,
     )
-    indexing_worker = Worker(
-        client,
-        task_queue=settings.temporal_task_queue,
-        workflows=[IndexContentWorkflow, DeleteIndexedResourceWorkflow],
-        activities=[
-            index_content,
-            delete_indexed_resource,
-            dispatch_indexing_outbox,
-        ],
-    )
-    maintenance_worker = Worker(
-        client,
-        task_queue=settings.maintenance_task_queue,
-        workflows=[
-            ReindexWorkflow,
-            ActivateProfilesWorkflow,
-            ReconcileIndexingWorkflow,
-            ReprocessEnvironmentWorkflow,
-        ],
-        activities=[
-            list_reindex_candidates,
-            reindex_content,
-            activate_profiles,
-            reconcile_environment,
-        ],
-    )
-    logger.info(
-        "worker_started",
-        extra={
-            "temporal_address": settings.temporal_address,
-            "task_queue": settings.temporal_task_queue,
-            "maintenance_task_queue": settings.maintenance_task_queue,
-        },
-    )
-    await asyncio.gather(indexing_worker.run(), maintenance_worker.run())
+    with ThreadPoolExecutor(max_workers=16) as executor:
+        indexing_worker = Worker(
+            client,
+            task_queue=settings.temporal_task_queue,
+            workflows=[IndexContentWorkflow, DeleteIndexedResourceWorkflow],
+            activities=[
+                index_content,
+                delete_indexed_resource,
+                dispatch_indexing_outbox,
+            ],
+            activity_executor=executor,
+        )
+        maintenance_worker = Worker(
+            client,
+            task_queue=settings.maintenance_task_queue,
+            workflows=[
+                ReindexWorkflow,
+                ActivateProfilesWorkflow,
+                ReconcileIndexingWorkflow,
+                ReprocessEnvironmentWorkflow,
+            ],
+            activities=[
+                list_reindex_candidates,
+                reindex_content,
+                activate_profiles,
+                reconcile_environment,
+            ],
+            activity_executor=executor,
+        )
+        logger.info(
+            "worker_started",
+            extra={
+                "temporal_address": settings.temporal_address,
+                "task_queue": settings.temporal_task_queue,
+                "maintenance_task_queue": settings.maintenance_task_queue,
+            },
+        )
+        await asyncio.gather(indexing_worker.run(), maintenance_worker.run())
 
 
 def main() -> None:

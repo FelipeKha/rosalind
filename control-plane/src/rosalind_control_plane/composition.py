@@ -9,6 +9,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from rosalind_control_plane.adapters.outbound.control_environments import (
+    ControlEnvironmentResolver,
+)
 from rosalind_control_plane.adapters.outbound.control_mail_environments import (
     ControlMailEnvironmentRegistry,
 )
@@ -20,6 +23,15 @@ from rosalind_control_plane.adapters.outbound.control_registry import (
 )
 from rosalind_control_plane.adapters.outbound.docker_runtime import (
     DockerRuntimeProvisioner,
+)
+from rosalind_control_plane.adapters.outbound.environment_catalog import (
+    DirectoryEnvironmentCatalog,
+)
+from rosalind_control_plane.adapters.outbound.environment_migration import (
+    EnvironmentMigrationExecutor,
+)
+from rosalind_control_plane.adapters.outbound.executor_applier import (
+    ExecutorMigrationApplier,
 )
 from rosalind_control_plane.adapters.outbound.file_mail_pki import (
     FileMailCertificateAuthority,
@@ -44,9 +56,14 @@ from rosalind_control_plane.adapters.outbound.stalwart_source_credentials import
 from rosalind_control_plane.application.services.mail_provisioning import (
     MailProvisioningService,
 )
+from rosalind_control_plane.application.services.provisioning import (
+    ProvisioningService,
+)
 from rosalind_control_plane.config import Settings, settings
+from rosalind_control_plane.domain.manifest import ManifestComponent
 
 __all__ = [
+    "build_data_environment_provisioner",
     "build_mail_provisioning_service",
     "build_service_role_provisioner",
 ]
@@ -63,6 +80,62 @@ def build_service_role_provisioner(
         database_admin=admin,
         registry=registry,
         secrets=FileSecretStore(Path(config.secret_root)),
+    )
+
+
+def build_data_environment_provisioner(
+    config: Settings | None = None,
+) -> ProvisioningService:
+    """Wire per-user data-environment provisioning for the account workflow."""
+    config = config or settings
+    admin = PostgresDatabaseAdmin(config.database_admin_url)
+    registry = ControlEnvironmentRegistry(config.control_database_url)
+    resolver = ControlEnvironmentResolver(
+        control_database_url=config.control_database_url,
+        admin_database_url=config.database_admin_url,
+    )
+    catalog = DirectoryEnvironmentCatalog(Path(config.catalog_root))
+    executor = EnvironmentMigrationExecutor(
+        resolver=resolver,
+        catalog=catalog,
+        lock_timeout_seconds=config.migration_lock_timeout_seconds,
+    )
+    components = (
+        ManifestComponent(
+            name="source",
+            migration_environment="source",
+            target_revision="0002_outbox_leases",
+            depends_on=(),
+        ),
+        ManifestComponent(
+            name="content",
+            migration_environment="content",
+            target_revision="0002_outbox_leases",
+            depends_on=("source",),
+        ),
+        ManifestComponent(
+            name="indexing",
+            migration_environment="indexing",
+            target_revision="0002_outbox_leases",
+            depends_on=("content",),
+        ),
+    )
+    applier = ExecutorMigrationApplier(
+        executor=executor,
+        release_id="dev-data-environment",
+        components=components,
+    )
+    roles = build_service_role_provisioner(config)
+    return ProvisioningService(
+        database_admin=admin,
+        registry=registry,
+        applier=applier,
+        database_prefix=config.environment_database_prefix,
+        deployment_type="local",
+        postgres_cluster_id="local",
+        region=None,
+        credentials_secret_ref="local-admin",
+        service_roles=roles,
     )
 
 

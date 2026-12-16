@@ -288,7 +288,8 @@ services:
   # gateway/worker start. Idempotent; runs on every `up`.
   control-plane-migrate:
     build:
-      context: ./control-plane
+      context: .
+      dockerfile: control-plane/Dockerfile
     entrypoint:
       [
         "sh",
@@ -315,12 +316,21 @@ services:
   # Docker daemon can mount rendered Stalwart config into per-user containers.
   control-plane-worker:
     build:
-      context: ./control-plane
+      context: .
+      dockerfile: control-plane/Dockerfile
     restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
       ROSALIND_DB_CONTROL_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/rosalind_control
+      ROSALIND_DB_DATABASE_ADMIN_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/postgres
+      ROSALIND_DB_ENVIRONMENT_DATABASE_PREFIX: rosalind_env_
+      ROSALIND_DB_CATALOG_ROOT: /app/migrations
+      ROSALIND_DB_ENVIRONMENT_S3_BUCKET: ${ROSALIND_S3_BUCKET:-rosalind}
+      ROSALIND_DB_ENVIRONMENT_S3_ENDPOINT: http://seaweedfs:8333
+      ROSALIND_DB_ENVIRONMENT_S3_ACCESS_KEY: ${ROSALIND_S3_ACCESS_KEY:-rosalind}
+      ROSALIND_DB_ENVIRONMENT_S3_SECRET_KEY: ${ROSALIND_S3_SECRET_KEY:-rosalind}
+      ROSALIND_DB_ENVIRONMENT_S3_REGION: ${ROSALIND_S3_REGION:-us-east-1}
       ROSALIND_DB_MAIL_DATABASE_ADMIN_URL: postgresql+psycopg://${MAIL_PG_USER:-rosalind_mail}:${MAIL_PG_PASSWORD:-rosalind_mail}@mail-postgres:5432/postgres
       ROSALIND_DB_MAIL_S3_ADMIN_ENDPOINT: http://mail-seaweedfs:8333
       ROSALIND_DB_MAIL_POSTGRES_HOST: host.docker.internal
@@ -354,6 +364,8 @@ services:
         condition: service_completed_successfully
       temporal:
         condition: service_started
+      seaweedfs:
+        condition: service_healthy
       mail-postgres:
         condition: service_healthy
       mail-seaweedfs:
@@ -648,6 +660,91 @@ services:
       retries: 12
       start_period: 10s
 
+  # Offline ingestion pipeline workers.
+  source-integration:
+    build:
+      context: .
+      dockerfile: source-integration/Dockerfile
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      ROSALIND_SI_JMAP_CREDENTIAL_MODE: source_account
+      ROSALIND_SI_INTERNAL_JMAP_URL: https://jmap-gateway:8089
+      ROSALIND_SI_JMAP_CA_BUNDLE: /rosalind/mail/pki/ca.pem
+      ROSALIND_SI_JMAP_CLIENT_CERT: /rosalind/mail/pki/clients/source-integration.pem
+      ROSALIND_SI_JMAP_CLIENT_KEY: /rosalind/mail/pki/clients/source-integration-key.pem
+      ROSALIND_SI_TEMPORAL_ADDRESS: temporal:7233
+      ROSALIND_SI_CONTROL_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/rosalind_control
+      ROSALIND_SI_DATABASE_ADMIN_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/postgres
+      ROSALIND_SI_SECRET_ROOT: /rosalind/secrets
+      ROSALIND_SI_S3_BUCKET: ${ROSALIND_S3_BUCKET:-rosalind}
+      ROSALIND_SI_S3_ENDPOINT: http://seaweedfs:8333
+      ROSALIND_SI_S3_ACCESS_KEY: ${ROSALIND_S3_ACCESS_KEY:-rosalind}
+      ROSALIND_SI_S3_SECRET_KEY: ${ROSALIND_S3_SECRET_KEY:-rosalind}
+      ROSALIND_SI_S3_REGION: ${ROSALIND_S3_REGION:-us-east-1}
+    volumes:
+      - ${HOME}/.rosalind/mail/pki:/rosalind/mail/pki:ro
+      - ${HOME}/.rosalind/secrets:/rosalind/secrets:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+      control-plane-migrate:
+        condition: service_completed_successfully
+      control-plane-worker:
+        condition: service_started
+      jmap-gateway:
+        condition: service_started
+      seaweedfs:
+        condition: service_healthy
+
+  content-processing:
+    build:
+      context: .
+      dockerfile: content-processing/Dockerfile
+    restart: unless-stopped
+    environment:
+      ROSALIND_CP_TEMPORAL_ADDRESS: temporal:7233
+      ROSALIND_CP_CONTROL_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/rosalind_control
+      ROSALIND_CP_DATABASE_ADMIN_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/postgres
+      ROSALIND_CP_S3_BUCKET: ${ROSALIND_S3_BUCKET:-rosalind}
+      ROSALIND_CP_S3_ENDPOINT: http://seaweedfs:8333
+      ROSALIND_CP_S3_ACCESS_KEY: ${ROSALIND_S3_ACCESS_KEY:-rosalind}
+      ROSALIND_CP_S3_SECRET_KEY: ${ROSALIND_S3_SECRET_KEY:-rosalind}
+      ROSALIND_CP_S3_REGION: ${ROSALIND_S3_REGION:-us-east-1}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+      control-plane-migrate:
+        condition: service_completed_successfully
+      seaweedfs:
+        condition: service_healthy
+
+  indexing:
+    build:
+      context: .
+      dockerfile: indexing/Dockerfile
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      ROSALIND_IDX_TEMPORAL_ADDRESS: temporal:7233
+      ROSALIND_IDX_CONTROL_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/rosalind_control
+      ROSALIND_IDX_DATABASE_ADMIN_URL: postgresql+psycopg://${POSTGRES_USER:-rosalind}:${POSTGRES_PASSWORD:-rosalind}@postgres:5432/postgres
+      ROSALIND_IDX_EMBEDDER_BACKEND: tei
+      ROSALIND_IDX_EMBEDDER_URL: http://host.docker.internal:${ROSALIND_TEI_PORT:-8005}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+      control-plane-migrate:
+        condition: service_completed_successfully
+
   # Local developer edge. All browser-facing origins live under rosalind.test so
   # Keycloak SSO, redirect URIs, CORS and cookies share one site. This is a
   # dev-only reverse proxy; production uses the real ingress.
@@ -661,7 +758,7 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./infra/caddy/certs:/certs:ro
       - ./rosalind-web:/srv/rosalind-web:ro
-      - ./rosalind-app:/srv/rosalind-app:ro
+      - ./rosalind-app/out:/srv/rosalind-app:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:

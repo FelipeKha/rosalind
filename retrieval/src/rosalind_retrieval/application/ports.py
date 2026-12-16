@@ -21,6 +21,8 @@ __all__ = [
     "DataEnvironment",
     "EnvironmentResolver",
     "EvidenceMeta",
+    "IngestionCounts",
+    "IngestionStatusReader",
     "ListResult",
     "PrincipalResolver",
     "QueryEmbedder",
@@ -81,6 +83,18 @@ class EvidenceMeta:
 class ListResult:
     items: tuple[EvidenceMeta, ...]
     total: int
+
+
+@dataclass(frozen=True, slots=True)
+class IngestionCounts:
+    emails_captured: int
+    contents_extracted: int
+    resources_indexed: int
+    chunks_indexed: int
+
+
+class IngestionStatusReader(Protocol):
+    def counts(self, environment: DataEnvironment) -> IngestionCounts: ...
 
 
 class TokenVerifier(Protocol):

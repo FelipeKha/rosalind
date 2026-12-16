@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
 from temporalio.client import Client
 from temporalio.worker import Worker
@@ -32,27 +33,29 @@ async def run_worker() -> None:
         settings.temporal_address,
         namespace=settings.temporal_namespace,
     )
-    worker = Worker(
-        client,
-        task_queue=settings.temporal_task_queue_jmap_io,
-        workflows=[PingWorkflow, SourceAccountWorkflow],
-        activities=[
-            ping,
-            ensure_source_account,
-            sync_initial,
-            sync_incremental,
-            capture_pending,
-            dispatch_outbox,
-        ],
-    )
-    logger.info(
-        "worker_started",
-        extra={
-            "temporal_address": settings.temporal_address,
-            "task_queue": settings.temporal_task_queue_jmap_io,
-        },
-    )
-    await worker.run()
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        worker = Worker(
+            client,
+            task_queue=settings.temporal_task_queue_jmap_io,
+            workflows=[PingWorkflow, SourceAccountWorkflow],
+            activities=[
+                ping,
+                ensure_source_account,
+                sync_initial,
+                sync_incremental,
+                capture_pending,
+                dispatch_outbox,
+            ],
+            activity_executor=executor,
+        )
+        logger.info(
+            "worker_started",
+            extra={
+                "temporal_address": settings.temporal_address,
+                "task_queue": settings.temporal_task_queue_jmap_io,
+            },
+        )
+        await worker.run()
 
 
 def main() -> None:

@@ -12,7 +12,12 @@ from rosalind_retrieval.adapters.inbound.http.deps import (
     authenticate_request,
     require_internal_context,
 )
-from rosalind_retrieval.adapters.inbound.http.routes import health, internal, search
+from rosalind_retrieval.adapters.inbound.http.routes import (
+    health,
+    ingestion,
+    internal,
+    search,
+)
 from rosalind_retrieval.adapters.outbound.control.environments import (
     EnvironmentCredentialError,
     EnvironmentNotFoundError,
@@ -38,6 +43,9 @@ def create_app() -> FastAPI:
     application.include_router(health.router)
     application.include_router(
         search.router, dependencies=[Depends(authenticate_request)]
+    )
+    application.include_router(
+        ingestion.router, dependencies=[Depends(authenticate_request)]
     )
     application.include_router(
         internal.router, dependencies=[Depends(require_internal_context)]

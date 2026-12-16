@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from rosalind_retrieval.adapters.inbound.http import deps
 from rosalind_retrieval.adapters.inbound.http.app import app
-from rosalind_retrieval.application.ports import VerifiedToken
+from rosalind_retrieval.application.ports import IngestionCounts, VerifiedToken
 from rosalind_retrieval.domain.search import (
     SearchMode,
     SearchRequest,
@@ -39,6 +39,40 @@ def test_health_is_public() -> None:
 def test_search_without_a_token_is_unauthorized() -> None:
     response = client.post("/v1/search", json={"query": "invoice"})
     assert response.status_code == 401
+
+
+def test_ingestion_status_requires_a_token() -> None:
+    response = client.get("/v1/ingestion/status")
+    assert response.status_code == 401
+
+
+def test_ingestion_status_returns_counts() -> None:
+    class FakeIngestionService:
+        def status(self, token: VerifiedToken) -> IngestionCounts:
+            return IngestionCounts(
+                emails_captured=3,
+                contents_extracted=2,
+                resources_indexed=1,
+                chunks_indexed=5,
+            )
+
+    app.dependency_overrides[deps.authenticate_request] = lambda: None
+    app.dependency_overrides[deps.get_verified_token] = lambda: VerifiedToken(
+        issuer="iss", subject="sub"
+    )
+    app.dependency_overrides[deps.get_ingestion_status_service] = FakeIngestionService
+    try:
+        response = client.get("/v1/ingestion/status")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "emails_captured": 3,
+        "contents_extracted": 2,
+        "resources_indexed": 1,
+        "chunks_indexed": 5,
+    }
 
 
 def test_search_maps_request_and_response() -> None:

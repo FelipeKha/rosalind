@@ -59,6 +59,12 @@ temp/
 # Local background service PID/log files
 .run/
 
+# Node / Next.js UI
+rosalind-app/node_modules/
+rosalind-app/.next/
+rosalind-app/out/
+rosalind-app/tsconfig.tsbuildinfo
+
 # Local eval run artifacts (eval.runs_dir)
 backend/runs/
 

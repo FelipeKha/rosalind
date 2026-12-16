@@ -12,6 +12,8 @@ __all__ = [
     "LLM",
     "LLMError",
     "LLMResult",
+    "LLMStatus",
+    "LLMStatusProvider",
     "LLMUnavailable",
     "RetrievalClient",
     "RetrievalError",
@@ -28,6 +30,14 @@ class LLMResult:
     model: str | None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LLMStatus:
+    connected: bool
+    model: str
+    model_available: bool | None = None
+    error_code: str | None = None
 
 
 class RetrievalError(Exception):
@@ -61,3 +71,7 @@ class RetrievalClient(Protocol):
 
 class LLM(Protocol):
     def generate(self, *, system: str, user: str) -> LLMResult: ...
+
+
+class LLMStatusProvider(Protocol):
+    def status(self) -> LLMStatus: ...

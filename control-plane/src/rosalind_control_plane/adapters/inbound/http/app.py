@@ -371,6 +371,78 @@ def create_app(
     ) -> dict[str, Any]:
         return await _signal_sync(principal, "stop")
 
+    @app.post("/api/sync/now")
+    async def sync_now(
+        principal: Principal = Depends(principal_dependency),  # noqa: B008
+    ) -> dict[str, Any]:
+        return await _signal_sync(principal, "sync_now")
+
+    def _ingestion_workflow_id(principal: Principal) -> str:
+        return f"prepare-ingestion:{principal.account_id}"
+
+    @app.post("/api/ingestion/start")
+    async def start_ingestion(
+        principal: Principal = Depends(principal_dependency),  # noqa: B008
+    ) -> dict[str, Any]:
+        if not principal.mail_address:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="The identity token does not contain a mailbox address",
+            )
+        workflow_id = _ingestion_workflow_id(principal)
+        client = await _temporal()
+        try:
+            await client.start_workflow(
+                config.ingestion_prepare_workflow_type,
+                {
+                    "account_id": str(principal.account_id),
+                    "mail_address": principal.mail_address,
+                    "poll_seconds": config.sync_poll_seconds,
+                },
+                id=workflow_id,
+                task_queue=config.temporal_task_queue,
+                id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
+            )
+            status_value = "started"
+        except WorkflowAlreadyStartedError:
+            status_value = "already_started"
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Ingestion orchestration is temporarily unavailable",
+                headers={"Retry-After": "5"},
+            ) from exc
+        return {"workflow_id": workflow_id, "status": status_value}
+
+    async def _workflow_status(client: Any, workflow_id: str) -> str:
+        handle = client.get_workflow_handle(workflow_id)
+        try:
+            description = await handle.describe()
+        except RPCError:
+            return "not_started"
+        run_status = getattr(description.status, "name", str(description.status))
+        return str(run_status).lower()
+
+    @app.get("/api/ingestion/status")
+    async def ingestion_status(
+        principal: Principal = Depends(principal_dependency),  # noqa: B008
+    ) -> dict[str, Any]:
+        environment = registry.find_live_for_account(principal.account_id)
+        client = await _temporal()
+        return {
+            "mail_address": principal.mail_address,
+            "mail_status": (
+                environment.status.value if environment is not None else "requested"
+            ),
+            "mail_ready": (
+                environment is not None and environment.status.value == "ready"
+            ),
+            "preparation_status": await _workflow_status(
+                client, _ingestion_workflow_id(principal)
+            ),
+            "sync_status": await _workflow_status(client, _sync_workflow_id(principal)),
+        }
+
     @app.get("/api/sync/status")
     async def sync_status(
         principal: Principal = Depends(principal_dependency),  # noqa: B008

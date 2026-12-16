@@ -32,6 +32,13 @@ class AnswerRequestModel(BaseModel):
     filters: AnswerFiltersModel = Field(default_factory=AnswerFiltersModel)
 
 
+class LLMStatusModel(BaseModel):
+    connected: bool
+    model: str
+    model_available: bool | None = None
+    error_code: str | None = None
+
+
 class CitationModel(BaseModel):
     marker: str
     resource_id: str

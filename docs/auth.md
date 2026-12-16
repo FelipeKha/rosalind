@@ -180,7 +180,7 @@ behind the Caddy dev edge:
 | Origin | Purpose |
 |---|---|
 | `https://rosalind.test` | landing page (`rosalind-web/`) |
-| `https://app.rosalind.test` | onboarding app (`rosalind-app/`) + `/api` |
+| `https://app.rosalind.test` | Rosalind UI (`rosalind-app/`) + `/api` |
 | `https://auth.rosalind.test` | Keycloak (SSO and issuer) |
 | `https://mail.rosalind.test` | Bulwark webmail |
 | `https://jmap.rosalind.test` | JMAP gateway |
@@ -217,7 +217,7 @@ The control-plane API, JMAP gateway and Bulwark set `SSL_CERT_FILE` or
 
 ### Browser onboarding and token audiences
 
-The onboarding app reuses the public **`rosalind-web`** Keycloak client (PKCE
+The Rosalind UI reuses the public **`rosalind-web`** Keycloak client (PKCE
 `S256`) rather than creating a second browser client. Its default client scopes
 include `rosalind-control-audience`, so the app's access token is accepted by
 the control-plane API:
@@ -227,7 +227,8 @@ the control-plane API:
 - the API JIT-creates the control account/principal, starts
   `ProvisionMailEnvironmentWorkflow`, and exposes `ensure`/`status` at
   `https://app.rosalind.test/api/mail/onboarding/*`;
-- the app polls until `ready`, then redirects to `https://mail.rosalind.test`.
+- the app polls until `ready`, then shows the authenticated RAG workspace
+  with a link to `https://mail.rosalind.test`.
 
 The portal token is **not** a JMAP token and is never passed to Bulwark.
 Bulwark performs its own SSO flow and receives a `stalwart-mail` audience token
@@ -235,17 +236,13 @@ from the `bulwark-webmail` client.
 
 ### Browser Keycloak adapter
 
-Keycloak 26 no longer serves the legacy `/js/keycloak.js` adapter. The
-onboarding app vendors the official `keycloak-js@26.2.5` package instead:
-
-- `rosalind-app/keycloak.js` (ES module, with `deprecations.js`);
-- `rosalind-app/keycloak.LICENSE.txt` (Apache-2.0);
-- loaded locally by the app module via `import Keycloak from "/keycloak.js"`.
+Keycloak 26 no longer serves the legacy `/js/keycloak.js` adapter. The Next.js
+app (`rosalind-app/`) depends on `keycloak-js@26.2.5` from npm and loads it
+client-side via dynamic import; it is bundled into the static export.
 
 Do not point the app back at `https://auth.rosalind.test/js/keycloak.js`; that
-path returns 404 in Keycloak 26. `just doctor` checks that
-`https://app.rosalind.test/keycloak.js` is the adapter rather than the app's
-`index.html` fallback.
+path returns 404 in Keycloak 26. `just doctor` checks that the static export is
+served at `https://app.rosalind.test`.
 
 Sign-in is explicit (**Sign in** / **Create account**); the app does not use
 silent `check-sso` or `login-required`. Sign-out performs a full Keycloak

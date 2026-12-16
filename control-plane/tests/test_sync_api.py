@@ -35,6 +35,7 @@ class FakeVerifier:
             issuer=ISSUER,
             subject="subject-1",
             scopes=frozenset({"rosalind-control-audience"}),
+            preferred_username="alice@rosalind.test",
         )
 
 
@@ -103,6 +104,11 @@ class FakeTemporal:
         return self.handles.setdefault(workflow_id, FakeHandle())
 
 
+class FakeMailRegistry:
+    def find_live_for_account(self, account_id: uuid.UUID) -> None:
+        return None
+
+
 def _client(
     temporal: FakeTemporal, environments: FakeEnvironments | None = None
 ) -> TestClient:
@@ -118,6 +124,7 @@ def _client(
                 control_api_audience="rosalind-control-api",
             ),
             authenticator=authenticator,
+            registry=FakeMailRegistry(),
             temporal_client=temporal,
         )
     )
@@ -177,6 +184,54 @@ def test_signal_actions_are_forwarded(action: str) -> None:
     assert response.status_code == 200
     handle = temporal.handles[f"source-account:{ACCOUNT_ID}"]
     assert handle.signals == [action]
+
+
+def test_sync_now_signal_name_is_forwarded() -> None:
+    temporal = FakeTemporal()
+    with _client(temporal) as client:
+        response = client.post("/api/sync/now", headers=_headers())
+
+    assert response.status_code == 200
+    handle = temporal.handles[f"source-account:{ACCOUNT_ID}"]
+    assert handle.signals == ["sync_now"]
+
+
+def test_ingestion_start_starts_prepare_workflow() -> None:
+    temporal = FakeTemporal()
+    with _client(temporal) as client:
+        response = client.post("/api/ingestion/start", headers=_headers())
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "started"
+    start = temporal.starts[0]
+    assert start["workflow"] == "PrepareIngestionWorkflow"
+    assert start["id"] == f"prepare-ingestion:{ACCOUNT_ID}"
+    assert start["task_queue"] == "migrations"
+    assert start["request"] == {
+        "account_id": str(ACCOUNT_ID),
+        "mail_address": "alice@rosalind.test",
+        "poll_seconds": 300,
+    }
+
+
+def test_ingestion_status_reports_workflow_states() -> None:
+    temporal = FakeTemporal()
+    description = SimpleNamespace(status=SimpleNamespace(name="RUNNING"))
+    temporal.handles[f"prepare-ingestion:{ACCOUNT_ID}"] = FakeHandle()
+    temporal.handles[f"prepare-ingestion:{ACCOUNT_ID}"].description = description
+    temporal.handles[f"source-account:{ACCOUNT_ID}"] = FakeHandle()
+    temporal.handles[f"source-account:{ACCOUNT_ID}"].description = description
+    with _client(temporal) as client:
+        response = client.get("/api/ingestion/status", headers=_headers())
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "mail_address": "alice@rosalind.test",
+        "mail_status": "requested",
+        "mail_ready": False,
+        "preparation_status": "running",
+        "sync_status": "running",
+    }
 
 
 def test_signal_without_workflow_returns_not_found() -> None:

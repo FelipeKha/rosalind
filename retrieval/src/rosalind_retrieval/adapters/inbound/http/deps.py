@@ -39,6 +39,9 @@ from rosalind_retrieval.adapters.outbound.control.grants import (
     ControlConnectorGrantChecker,
 )
 from rosalind_retrieval.adapters.outbound.embedding import build_embedder
+from rosalind_retrieval.adapters.outbound.persistence.ingestion_status import (
+    SqlIngestionStatusReader,
+)
 from rosalind_retrieval.adapters.outbound.persistence.uow import (
     SqlUnitOfWorkFactory,
 )
@@ -47,6 +50,7 @@ from rosalind_retrieval.application.email import (
     EmailContentConfig,
     EmailContentService,
 )
+from rosalind_retrieval.application.ingestion import IngestionStatusService
 from rosalind_retrieval.application.ports import TokenVerifier, VerifiedToken
 from rosalind_retrieval.application.search import SearchConfig, SearchService
 from rosalind_retrieval.config import Settings, settings
@@ -55,6 +59,7 @@ __all__ = [
     "PUBLIC_PATHS",
     "authenticate_request",
     "get_email_content_service",
+    "get_ingestion_status_service",
     "get_internal_context",
     "get_search_service",
     "get_settings",
@@ -204,6 +209,15 @@ def get_email_content_service() -> EmailContentService:
         config=EmailContentConfig(max_chars=current.get_email_max_chars),
         environment_resolver=get_environment_resolver(),
         uow_factory=SqlUnitOfWorkFactory(get_engine_registry()),
+    )
+
+
+@lru_cache(maxsize=1)
+def get_ingestion_status_service() -> IngestionStatusService:
+    return IngestionStatusService(
+        principal_resolver=get_account_repository(),
+        environment_resolver=get_environment_resolver(),
+        reader=SqlIngestionStatusReader(get_engine_registry()),
     )
 
 

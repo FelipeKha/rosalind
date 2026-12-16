@@ -12,7 +12,11 @@ from rosalind_identity.adapters.outbound.oidc import OIDCJWKSVerifier
 from rosalind_rag.adapters.outbound.llm.ollama import OllamaChatLLM
 from rosalind_rag.adapters.outbound.retrieval.http import HttpRetrievalClient
 from rosalind_rag.application.answer import AnswerConfig, AnswerService
-from rosalind_rag.application.ports import TokenVerifier, VerifiedToken
+from rosalind_rag.application.ports import (
+    LLMStatusProvider,
+    TokenVerifier,
+    VerifiedToken,
+)
 from rosalind_rag.config import Settings, settings
 
 __all__ = [
@@ -20,6 +24,8 @@ __all__ = [
     "authenticate_request",
     "get_answer_service",
     "get_bearer_token",
+    "get_llm",
+    "get_llm_status_provider",
     "get_settings",
     "get_verified_token",
 ]
@@ -48,6 +54,24 @@ def get_verifier() -> TokenVerifier:
 
 
 @lru_cache(maxsize=1)
+def get_llm() -> OllamaChatLLM:
+    current = get_settings()
+    return OllamaChatLLM(
+        base_url=current.llm_base_url,
+        model=current.llm_model,
+        api_key=current.llm_api_key,
+        timeout=current.llm_timeout_seconds,
+        max_tokens=current.llm_max_tokens,
+        temperature=current.llm_temperature,
+    )
+
+
+@lru_cache(maxsize=1)
+def get_llm_status_provider() -> LLMStatusProvider:
+    return get_llm()
+
+
+@lru_cache(maxsize=1)
 def get_answer_service() -> AnswerService:
     current = get_settings()
     return AnswerService(
@@ -60,14 +84,7 @@ def get_answer_service() -> AnswerService:
             base_url=current.retrieval_url,
             timeout=current.retrieval_timeout_seconds,
         ),
-        llm=OllamaChatLLM(
-            base_url=current.llm_base_url,
-            model=current.llm_model,
-            api_key=current.llm_api_key,
-            timeout=current.llm_timeout_seconds,
-            max_tokens=current.llm_max_tokens,
-            temperature=current.llm_temperature,
-        ),
+        llm=get_llm(),
     )
 
 

@@ -23,5 +23,5 @@ def test_source_workflow_and_activities_import() -> None:
 
 
 def test_workflow_exposes_operator_signals() -> None:
-    for name in ("pause", "resume", "stop"):
+    for name in ("pause", "resume", "stop", "sync_now"):
         assert hasattr(SourceAccountWorkflow, name)

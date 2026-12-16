@@ -42,6 +42,7 @@ class SourceAccountWorkflow:
     def __init__(self) -> None:
         self._paused = False
         self._stopped = False
+        self._sync_now = False
 
     @workflow.run
     async def run(self, request: SourceAccountInput) -> None:
@@ -72,6 +73,7 @@ class SourceAccountWorkflow:
             if self._stopped:
                 break
 
+            self._sync_now = False
             await workflow.execute_activity(
                 sync_incremental,
                 IncrementalSyncInput(
@@ -101,7 +103,15 @@ class SourceAccountWorkflow:
                 start_to_close_timeout=timedelta(minutes=5),
                 retry_policy=_RETRY,
             )
-            await workflow.sleep(timedelta(seconds=request.poll_seconds))
+            if self._stopped:
+                break
+            try:
+                await workflow.wait_condition(
+                    lambda: self._sync_now or self._stopped,
+                    timeout=timedelta(seconds=request.poll_seconds),
+                )
+            except TimeoutError:
+                pass
 
     @workflow.signal
     def pause(self) -> None:
@@ -114,3 +124,7 @@ class SourceAccountWorkflow:
     @workflow.signal
     def stop(self) -> None:
         self._stopped = True
+
+    @workflow.signal
+    def sync_now(self) -> None:
+        self._sync_now = True

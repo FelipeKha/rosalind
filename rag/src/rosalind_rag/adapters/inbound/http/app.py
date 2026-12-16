@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from rosalind_rag.adapters.inbound.http.deps import authenticate_request
-from rosalind_rag.adapters.inbound.http.routes import answer, health
+from rosalind_rag.adapters.inbound.http.routes import answer, health, status
 from rosalind_rag.application.answer import InvalidAnswerRequest
 from rosalind_rag.application.ports import (
     LLMUnavailable,
@@ -35,6 +35,9 @@ def create_app() -> FastAPI:
     application.include_router(health.router)
     application.include_router(
         answer.router, dependencies=[Depends(authenticate_request)]
+    )
+    application.include_router(
+        status.router, dependencies=[Depends(authenticate_request)]
     )
 
     @application.exception_handler(InvalidAnswerRequest)

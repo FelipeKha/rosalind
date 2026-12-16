@@ -12,6 +12,13 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class IngestionStatusModel(BaseModel):
+    emails_captured: int
+    contents_extracted: int
+    resources_indexed: int
+    chunks_indexed: int
+
+
 class SearchFiltersModel(BaseModel):
     """Lists are OR within a field; different fields are AND."""
 

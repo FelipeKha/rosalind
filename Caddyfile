@@ -23,10 +23,18 @@ https://rosalind.test {
 	file_server
 }
 
-# Authenticated onboarding app and its control-plane API.
+# Authenticated Rosalind UI and its backend APIs.
 https://app.rosalind.test {
 	tls /certs/rosalind.test+1.pem /certs/rosalind.test+1-key.pem
 	encode gzip
+
+	handle_path /api/rag/* {
+		reverse_proxy rag:8003
+	}
+
+	handle_path /api/retrieval/* {
+		reverse_proxy retrieval:8002
+	}
 
 	handle /api/* {
 		reverse_proxy control-plane-api:3000
@@ -34,7 +42,7 @@ https://app.rosalind.test {
 
 	handle {
 		root * /srv/rosalind-app
-		try_files {path} /index.html
+		try_files {path} {path}.html {path}/index.html /index.html
 		file_server
 	}
 }

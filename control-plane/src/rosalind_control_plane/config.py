@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     # Root of the bundled per-service migration environments in the migrator
     # image (``<catalog_root>/<component_key>``).
     catalog_root: str = "/app/migrations"
+    # Shared object storage bucket used by per-user RAG data environments.
+    environment_s3_bucket: str = "rosalind"
+    environment_s3_endpoint: str = "http://localhost:8333"
+    environment_s3_access_key: str = "rosalind"
+    environment_s3_secret_key: str = "rosalind"
+    environment_s3_region: str = "us-east-1"
 
     # How long a migration runner waits for the per-database advisory lock.
     migration_lock_timeout_seconds: float = 30.0
@@ -50,6 +56,7 @@ class Settings(BaseSettings):
     # SourceAccountWorkflow by type name; the source worker registers it.
     source_workflow_type: str = "SourceAccountWorkflow"
     source_task_queue: str = "source-jmap-io"
+    ingestion_prepare_workflow_type: str = "PrepareIngestionWorkflow"
     sync_poll_seconds: int = 300
 
     # Explicit reprocessing / profile migration runs on the maintenance queue.

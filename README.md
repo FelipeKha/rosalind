@@ -25,7 +25,7 @@ Bulwark secrets, then starts the rest of the stack:
 | SeaweedFS (Rosalind S3) | `localhost:8333` |
 | Keycloak | `https://auth.rosalind.test` (container admin port `auth.rosalind.test:8080`) |
 | Landing page | `https://rosalind.test` |
-| Onboarding app | `https://app.rosalind.test` |
+| Rosalind UI (mailbox + RAG) | `https://app.rosalind.test` |
 | Mail PostgreSQL | `localhost:5433` |
 | Mail SeaweedFS (S3) | `localhost:8334` |
 | Temporal | `localhost:7233` (UI `localhost:8233`) |
@@ -90,15 +90,18 @@ environment network, so recreating the gateway/Caddy does not leave an existing
 mailbox unreachable.
 
 - `https://rosalind.test` is the landing page (`rosalind-web/`).
-- `https://app.rosalind.test` is the separate onboarding app (`rosalind-app/`).
-  It reuses the public `rosalind-web` Keycloak client, calls the authenticated
-  control-plane onboarding API (`ensure`/`status`), and waits for readiness.
-  Sign-in is explicit (no silent SSO redirect) and sign-out performs a full
-  Keycloak logout. The app vendors `keycloak-js@26.2.5`; Keycloak 26 no longer
-  serves `/js/keycloak.js`. It must be served over HTTPS so the browser exposes
-  Web Crypto for PKCE.
-- When the environment is `ready`, the app automatically redirects to
+- `https://app.rosalind.test` is the static Next.js + shadcn/ui app
+  (`rosalind-app/`). It reuses the public `rosalind-web` Keycloak client,
+  handles mailbox onboarding (`ensure`/`status`), and then shows the RAG
+  workspace: LLM status, email ingestion, and RAG Q&A with citations. The app
+  proxies `/api/rag/*` and `/api/retrieval/*` through Caddy and uses same-origin
+  `/api/*` for the control-plane API. Sign-in is explicit (no silent SSO
+  redirect) and sign-out performs a full Keycloak logout. It must be served
+  over HTTPS so the browser exposes Web Crypto for PKCE.
+- When the environment is `ready`, the app shows an **Open webmail** link to
   `https://mail.rosalind.test` (Bulwark) using the same Keycloak SSO session.
+- Build the static UI with `just ui-install` once, then `just ui-build` or
+  `just up` (which builds it automatically before starting Caddy).
 
 New users click **Register** on the Keycloak page and choose a mailbox local
 part — the form appends `@rosalind.test` — plus first name, last name, and

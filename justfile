@@ -36,6 +36,7 @@ _bootstrap-dev:
 up-email:
     just _bootstrap-dev
     docker compose up -d --wait postgres seaweedfs mail-postgres mail-seaweedfs temporal-postgres temporal temporal-ui
+    just _ensure-ui
     docker compose up -d control-plane-migrate control-plane-worker control-plane-api jmap-gateway bulwark caddy
     docker compose up -d --wait postfix-dovecot postfix-ingress postfix-egress
     @./scripts/doctor.sh || true
@@ -45,8 +46,26 @@ up-rag:
     @command -v text-embeddings-router >/dev/null || { echo "text-embeddings-router not found; run 'just tei-install' first" >&2; exit 1; }
     just _bootstrap-dev
     ./scripts/tei-up.sh
+    just _ensure-ui
     docker compose up -d --wait control-plane-api caddy
-    docker compose up -d --build --wait retrieval rag mcp
+    docker compose up -d --build --wait retrieval rag mcp source-integration content-processing indexing
+
+# Build the static Next.js UI before Caddy serves it.
+_ensure-ui:
+    @test -d rosalind-app/node_modules || { echo "UI dependencies missing; run 'just ui-install' first" >&2; exit 1; }
+    @if [ ! -f rosalind-app/out/index.html ] || [ -n "$$(find rosalind-app/src rosalind-app/package.json rosalind-app/next.config.ts -newer rosalind-app/out/index.html 2>/dev/null)" ]; then cd rosalind-app && npm run build; fi
+
+ui-install:
+    cd rosalind-app && npm ci
+
+ui-build:
+    cd rosalind-app && npm run build
+
+ui-dev:
+    cd rosalind-app && npm run dev
+
+ui-check:
+    cd rosalind-app && npm run lint && npm run typecheck && npm run build
 
 # Install native TEI with Metal acceleration (Apple Silicon).
 tei-install:
