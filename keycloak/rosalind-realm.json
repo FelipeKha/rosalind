@@ -131,7 +131,8 @@
       "optionalClientScopes": [
         "retrieval:search",
         "email:search",
-        "email:read"
+        "email:read",
+        "offline_access"
       ],
       "consentRequired": true
     },
@@ -164,6 +165,9 @@
         "rosalind-mcp-audience",
         "email:search",
         "email:read"
+      ],
+      "optionalClientScopes": [
+        "offline_access"
       ],
       "consentRequired": true
     },

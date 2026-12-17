@@ -521,6 +521,7 @@ remove_client_scope "$mcp_client_id" default "rosalind-audience"
 assign_client_scope "$mcp_client_id" optional "retrieval:search"
 assign_client_scope "$mcp_client_id" optional "email:search"
 assign_client_scope "$mcp_client_id" optional "email:read"
+assign_client_scope "$mcp_client_id" optional "offline_access"
 remove_client_scope "$mcp_client_id" optional "rag:query"
 
 mcp_inspector_json=$(kcadm get clients -r rosalind -q clientId=rosalind-mcp-inspector --fields id 2>/dev/null || true)
@@ -555,6 +556,7 @@ kcadm update "clients/$mcp_inspector_id" -r rosalind \
 assign_client_scope "$mcp_inspector_id" default "rosalind-mcp-audience"
 assign_client_scope "$mcp_inspector_id" default "email:search"
 assign_client_scope "$mcp_inspector_id" default "email:read"
+assign_client_scope "$mcp_inspector_id" optional "offline_access"
 remove_client_scope "$mcp_inspector_id" default "rosalind-audience"
 
 key_dir="$HOME/.rosalind/mcp/keys"
