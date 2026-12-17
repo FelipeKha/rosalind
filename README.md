@@ -117,8 +117,8 @@ retired.
 
 Rosalind exposes its remote MCP server at `https://mcp.rosalind.test/mcp`
 (Streamable HTTP). Authentication uses Keycloak OAuth with Authorization Code +
-PKCE and token audience binding. Keycloak runs with the experimental `cimd` feature enabled in
-`docker-compose.yml`.
+PKCE and token audience binding. Keycloak runs with the experimental `cimd`
+and `resource-indicators` features enabled in `docker-compose.yml`.
 
 External AI clients can use **OAuth Client ID Metadata Documents (CIMD)**:
 host a metadata JSON document at an HTTPS URL with a non-root path, then use
@@ -140,8 +140,9 @@ reconciled by `keycloak/scripts/bootstrap-dev.sh`. The trusted metadata/domain
 allowlist is configurable with `ROSALIND_CIMD_TRUSTED_DOMAINS`; local development
 can allow HTTP metadata URLs with `ROSALIND_CIMD_ALLOW_HTTP_SCHEME=true`
 (production must keep it `false`). Connector scopes `email:search` and
-`email:read` are granted as default realm client scopes, and the MCP resource
-audience is `https://mcp.rosalind.test/` (via the `rosalind-mcp-audience` scope).
+`email:read` are granted as default realm client scopes. The CIMD profile also
+allows the MCP resource indicator
+`https://mcp.rosalind.test/`; tokens are bound to the MCP resource audience.
 
 Pre-registered public clients remain supported for MCP Inspector, first-party
 integrations, and clients without CIMD:

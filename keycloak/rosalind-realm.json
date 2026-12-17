@@ -168,6 +168,18 @@
       "consentRequired": true
     },
     {
+      "clientId": "rosalind-mcp-resource",
+      "name": "Rosalind MCP Resource",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "attributes": {
+        "resource_url": "https://mcp.rosalind.test/"
+      }
+    },
+    {
       "clientId": "rosalind-control-api",
       "name": "Rosalind Control API",
       "enabled": true,
@@ -364,7 +376,11 @@
                 "client_name",
                 "redirect_uris"
               ],
-              "only-allow-confidential-client": "false"
+              "only-allow-confidential-client": "false",
+              "accept-public-client-with-confidential-client-only-grant": "true",
+              "cimd-resource-indicator-allow-list": [
+                "https://mcp.rosalind.test/"
+              ]
             }
           }
         ]

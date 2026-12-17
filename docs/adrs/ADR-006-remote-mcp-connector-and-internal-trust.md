@@ -122,9 +122,9 @@ boundaries that fit the existing codebase and local stack.
   `control.connector_grants` to activate a grant on first use, and `SELECT` to
   check it. This is the only control-schema write it performs; the owner-facing
   list/revoke API stays in the control plane.
-- Client onboarding uses Keycloak's experimental `cimd` feature for OAuth
-  Client ID Metadata Documents, with a trusted-domain allowlist and
-  PKCE/public-client validation. Pre-registered clients remain supported for
-  MCP Inspector, first-party integrations, and clients without CIMD; DCR stays
-  disabled. The MCP resource audience is the canonical resource URL
-  `https://mcp.rosalind.test/` via the `rosalind-mcp-audience` scope.
+- Client onboarding uses Keycloak's experimental `cimd` and
+  `resource-indicators` features for OAuth Client ID Metadata Documents, with a
+  trusted-domain allowlist and PKCE/public-client validation. Pre-registered
+  clients remain supported for MCP Inspector, first-party integrations, and
+  clients without CIMD; DCR stays disabled. The MCP resource audience is the
+  canonical resource URL `https://mcp.rosalind.test/`.

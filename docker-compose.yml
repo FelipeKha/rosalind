@@ -212,8 +212,8 @@ services:
       retries: 10
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.7.5
-    command: start-dev --import-realm --features=cimd
+    image: quay.io/keycloak/keycloak:26.8.3
+    command: start-dev --import-realm --features=cimd,resource-indicators
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:

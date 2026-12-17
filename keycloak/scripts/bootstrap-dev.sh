@@ -327,12 +327,13 @@ ensure_audience_client_scope "rosalind-mcp-audience" "Adds the Rosalind MCP reso
 ensure_audience_client_scope "rosalind-retrieval-audience" "Adds the internal retrieval audience" "rosalind-retrieval"
 
 cimd_profiles_json=$(
-	python3 - "$cimd_allow_http_scheme" "$cimd_trusted_domains" "$cimd_restrict_same_domain" <<'PY'
+	python3 - "$cimd_allow_http_scheme" "$cimd_trusted_domains" "$cimd_restrict_same_domain" "$mcp_resource_url" <<'PY'
 import json
 import sys
 
-allow_http, domains, restrict = sys.argv[1:4]
+allow_http, domains, restrict, resource_url = sys.argv[1:5]
 trusted = [item.strip() for item in domains.split(",") if item.strip()]
+resource_indicator_allow_list = [resource_url] if resource_url else []
 profile = {
     "profiles": [
         {
@@ -347,6 +348,8 @@ profile = {
                         "cimd-restrict-same-domain": restrict,
                         "cimd-required-properties": ["client_name", "redirect_uris"],
                         "only-allow-confidential-client": "false",
+                        "accept-public-client-with-confidential-client-only-grant": "true",
+                        "cimd-resource-indicator-allow-list": resource_indicator_allow_list,
                     },
                 }
             ],
@@ -459,6 +462,29 @@ kcadm update "clients/$mcp_workload_id" -r rosalind \
 	-s serviceAccountsEnabled=true >/dev/null
 assign_client_scope "$mcp_workload_id" default "rosalind-retrieval-audience"
 assign_client_scope "$mcp_workload_id" default "retrieval:internal"
+
+mcp_resource_client_json=$(kcadm get clients -r rosalind -q clientId=rosalind-mcp-resource --fields id 2>/dev/null || true)
+if [[ "$mcp_resource_client_json" != *'"id"'* ]]; then
+	kcadm create clients -r rosalind \
+		-s clientId=rosalind-mcp-resource \
+		-s "name=Rosalind MCP Resource" \
+		-s enabled=true \
+		-s publicClient=true \
+		-s standardFlowEnabled=false \
+		-s directAccessGrantsEnabled=false \
+		-s serviceAccountsEnabled=false \
+		-s "attributes={\"resource_url\":\"$mcp_resource_url\"}" >/dev/null
+	mcp_resource_client_json=$(kcadm get clients -r rosalind -q clientId=rosalind-mcp-resource --fields id)
+fi
+mcp_resource_client_id=$(printf '%s' "$mcp_resource_client_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+kcadm update "clients/$mcp_resource_client_id" -r rosalind \
+	-s "name=Rosalind MCP Resource" \
+	-s enabled=true \
+	-s publicClient=true \
+	-s standardFlowEnabled=false \
+	-s directAccessGrantsEnabled=false \
+	-s serviceAccountsEnabled=false \
+	-s "attributes={\"resource_url\":\"$mcp_resource_url\"}" >/dev/null
 
 mcp_client_json=$(kcadm get clients -r rosalind -q clientId=rosalind-mcp --fields id 2>/dev/null || true)
 if [[ "$mcp_client_json" != *'"id"'* ]]; then
