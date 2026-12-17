@@ -134,6 +134,7 @@ class Settings(BaseSettings):
     portal_keycloak_realm: str = "rosalind"
     portal_client_id: str = "rosalind-web"
     portal_bulwark_url: str = "https://mail.rosalind.test"
+    portal_mcp_url: str = "https://mcp.rosalind.test"
 
 
 settings = Settings()

@@ -28,10 +28,6 @@ https://app.rosalind.test {
 	tls /certs/rosalind.test+1.pem /certs/rosalind.test+1-key.pem
 	encode gzip
 
-	handle_path /api/rag/* {
-		reverse_proxy rag:8003
-	}
-
 	handle_path /api/retrieval/* {
 		reverse_proxy retrieval:8002
 	}

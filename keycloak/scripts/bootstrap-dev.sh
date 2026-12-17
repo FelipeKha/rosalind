@@ -148,7 +148,7 @@ if [[ "$web_json" == *'"id"'* ]]; then
 		-s 'redirectUris=["http://localhost:3000/*","http://127.0.0.1:3000/*","http://app.rosalind.test/*","https://app.rosalind.test/*"]' \
 		-s 'webOrigins=["http://localhost:3000","http://127.0.0.1:3000","http://app.rosalind.test","https://app.rosalind.test"]' \
 		-s 'defaultClientScopes=["basic","web-origins","acr","profile","roles","email","rosalind-audience","rosalind-control-audience"]' \
-		-s 'optionalClientScopes=["rag:query","retrieval:search"]' >/dev/null
+		-s 'optionalClientScopes=["retrieval:search"]' >/dev/null
 	ensure_email_verified_mapper "$web_id"
 	control_scope_id=$(kcadm get client-scopes -r rosalind \
 		--fields id,name 2>/dev/null |

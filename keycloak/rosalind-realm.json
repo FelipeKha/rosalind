@@ -71,7 +71,6 @@
         "rosalind-control-audience"
       ],
       "optionalClientScopes": [
-        "rag:query",
         "retrieval:search"
       ],
       "protocolMappers": [
@@ -119,7 +118,6 @@
         "rosalind-mcp-audience"
       ],
       "optionalClientScopes": [
-        "rag:query",
         "retrieval:search",
         "email:search",
         "email:read"
@@ -762,15 +760,6 @@
           }
         }
       ]
-    },
-    {
-      "name": "rag:query",
-      "description": "Ask questions through the RAG answer API",
-      "protocol": "openid-connect",
-      "attributes": {
-        "include.in.token.scope": "true",
-        "display.on.consent.screen": "false"
-      }
     },
     {
       "name": "retrieval:search",

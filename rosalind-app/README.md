@@ -4,13 +4,17 @@ Static Next.js + shadcn/ui workspace served at `https://app.rosalind.test`.
 
 The app is a client-side-only static export (`output: "export"`). It uses the
 public `rosalind-web` Keycloak client, handles mailbox onboarding, and then
-shows the RAG workspace:
+shows the workspace:
 
 - Mail server runtime status and manual restart (`/api/mail/server/*`)
-- LLM connection status (`/api/rag/v1/llm/status`)
+- AI connectors: remote MCP endpoint and active connector grants
+  (`/api/connectors`)
 - Email ingestion button and progress (`/api/ingestion/*`,
   `/api/retrieval/v1/ingestion/status`)
-- RAG Q&A with citations (`/api/rag/v1/answer`)
+
+The app does not run or configure an LLM runtime. External AI clients connect
+to Rosalind's remote MCP endpoint at `https://mcp.rosalind.test` and authorize
+through Keycloak.
 
 All requests use the logged-in Keycloak bearer token. The app never sends an
 account or environment id; the backend resolves the account from the token.

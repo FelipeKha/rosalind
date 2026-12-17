@@ -229,6 +229,7 @@ def create_app(
             "keycloak_realm": config.portal_keycloak_realm,
             "client_id": config.portal_client_id,
             "bulwark_url": config.portal_bulwark_url,
+            "mcp_url": config.portal_mcp_url,
         }
 
     @app.post("/api/mail/onboarding/ensure")

@@ -577,44 +577,6 @@ services:
       retries: 12
       start_period: 10s
 
-  # Retrieval -> context -> LLM answer service.
-  rag:
-    build:
-      context: .
-      dockerfile: rag/Dockerfile
-    restart: unless-stopped
-    extra_hosts:
-      - "auth.rosalind.test:host-gateway"
-      - "host.docker.internal:host-gateway"
-    env_file:
-      - path: ./rag/.env
-        required: false
-    environment:
-      ROSALIND_RAG_HOST: 0.0.0.0
-      ROSALIND_RAG_PORT: "8003"
-      ROSALIND_RAG_KEYCLOAK_URL: https://auth.rosalind.test
-      ROSALIND_RAG_RETRIEVAL_URL: http://retrieval:8002
-      # Host Ollama (OpenAI-compatible endpoint) from inside the container.
-      ROSALIND_RAG_LLM_BASE_URL: http://host.docker.internal:11434/v1
-      SSL_CERT_FILE: /certs/rootCA.pem
-    ports:
-      - "127.0.0.1:${ROSALIND_RAG_PORT:-8003}:8003"
-    volumes:
-      - ./infra/caddy/certs:/certs:ro
-    depends_on:
-      retrieval:
-        condition: service_healthy
-    healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health')\"",
-        ]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-      start_period: 10s
-
   # Remote MCP connector. Caddy exposes it through https://mcp.rosalind.test.
   mcp:
     build:

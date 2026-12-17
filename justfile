@@ -18,9 +18,9 @@ default:
 # ==============================================================================
 
 # Launch the local stack:
-#   just up             — email + RAG
+#   just up             — email + retrieval/MCP
 #   just up email       — email service stack (docker compose)
-#   just up rag         — host Metal TEI + retrieval, RAG, and MCP containers
+#   just up rag         — host Metal TEI + retrieval, MCP, and ingestion containers
 up target="all":
     @case "{{target}}" in email|rag|all) ;; *) echo "usage: just up [email|rag]" >&2; exit 2 ;; esac
     @if [ "{{target}}" != "rag" ]; then just up-email; fi
@@ -41,14 +41,14 @@ up-email:
     docker compose up -d --wait postfix-dovecot postfix-ingress postfix-egress
     @./scripts/doctor.sh || true
 
-# Launch host Metal TEI and the retrieval, RAG, and MCP containers.
+# Launch host Metal TEI and the retrieval, MCP, and ingestion containers.
 up-rag:
     @command -v text-embeddings-router >/dev/null || { echo "text-embeddings-router not found; run 'just tei-install' first" >&2; exit 1; }
     just _bootstrap-dev
     ./scripts/tei-up.sh
     just _ensure-ui
     docker compose up -d --wait control-plane-api caddy
-    docker compose up -d --build --wait retrieval rag mcp source-integration content-processing indexing
+    docker compose up -d --build --wait retrieval mcp source-integration content-processing indexing
 
 # Build the static Next.js UI before Caddy serves it.
 _ensure-ui:
@@ -403,32 +403,6 @@ retrieval-serve-ml:
 
 
 # ==============================================================================
-# RAG service (compute plane)
-# ==============================================================================
-
-rag-install:
-    cd rag && uv sync
-
-rag-format:
-    cd rag && just format
-
-rag-lint:
-    cd rag && just lint
-
-rag-typecheck:
-    cd rag && just typecheck
-
-rag-test:
-    cd rag && just test
-
-rag-check:
-    cd rag && just check
-
-rag-serve:
-    cd rag && just serve
-
-
-# ==============================================================================
 # MCP connector (compute plane)
 # ==============================================================================
 
@@ -628,7 +602,6 @@ check:
     just content-processing-check
     just indexing-check
     just retrieval-check
-    just rag-check
     just mcp-check
     just cli-format
     just cli-check
@@ -649,7 +622,6 @@ ci:
     just content-processing-check
     just indexing-check
     just retrieval-check
-    just rag-check
     just mcp-check
     just cli-check
     just bulwark-check

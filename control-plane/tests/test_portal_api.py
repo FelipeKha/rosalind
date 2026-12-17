@@ -123,6 +123,7 @@ def test_portal_config_is_public() -> None:
     assert response.status_code == 200
     assert response.json()["client_id"] == "rosalind-web"
     assert response.json()["bulwark_url"] == "https://mail.rosalind.test"
+    assert response.json()["mcp_url"] == "https://mcp.rosalind.test"
 
 
 def test_missing_token_is_unauthorized() -> None:

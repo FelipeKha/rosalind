@@ -25,27 +25,26 @@ Bulwark secrets, then starts the rest of the stack:
 | SeaweedFS (Rosalind S3) | `localhost:8333` |
 | Keycloak | `https://auth.rosalind.test` (container admin port `auth.rosalind.test:8080`) |
 | Landing page | `https://rosalind.test` |
-| Rosalind UI (mailbox + RAG) | `https://app.rosalind.test` |
+| Rosalind UI (mailbox + connectors) | `https://app.rosalind.test` |
 | Mail PostgreSQL | `localhost:5433` |
 | Mail SeaweedFS (S3) | `localhost:8334` |
 | Temporal | `localhost:7233` (UI `localhost:8233`) |
 | JMAP gateway | `https://jmap.rosalind.test` |
 | Bulwark webmail | `https://mail.rosalind.test` |
 | Retrieval API | `http://127.0.0.1:8002` (internal) |
-| RAG API | `http://127.0.0.1:8003` (internal) |
 | TEI embeddings (host Metal) | `http://127.0.0.1:8005` (internal) |
 | Remote MCP connector | `https://mcp.rosalind.test` |
 
-Retrieval, RAG, and MCP run as Docker Compose services. For local Apple Silicon
+Retrieval and MCP run as Docker Compose services. AI providers run outside
+Rosalind and connect through the remote MCP endpoint with Keycloak OAuth and a
+connector grant; Rosalind does not run an LLM runtime. For local Apple Silicon
 development, query embeddings come from a host TEI process with Metal
 acceleration (`brew install text-embeddings-inference` via `just tei-install`,
 started by `just up rag` or `just tei-up` on `127.0.0.1:8005`); retrieval
 reaches it at `host.docker.internal`, and BGE-M3 weights are cached under
-`~/.rosalind/tei`. The RAG service defaults to host Ollama at
-`http://host.docker.internal:11434/v1`. Production should run TEI as a
-dedicated container or GPU service. Host-process recipes (`just rag-serve`,
-`just retrieval-serve`, `just mcp-serve`) remain available for local code
-iteration.
+`~/.rosalind/tei`. Production should run TEI as a dedicated container or GPU
+service. Host-process recipes (`just retrieval-serve`, `just mcp-serve`) remain
+available for local code iteration.
 
 All browser-facing origins are `*.rosalind.test` and are served through the
 local Caddy dev edge over **HTTPS** on port 443. Web Crypto (required by the
@@ -92,12 +91,13 @@ mailbox unreachable.
 - `https://rosalind.test` is the landing page (`rosalind-web/`).
 - `https://app.rosalind.test` is the static Next.js + shadcn/ui app
   (`rosalind-app/`). It reuses the public `rosalind-web` Keycloak client,
-  handles mailbox onboarding (`ensure`/`status`), and then shows the RAG
-  workspace: LLM status, email ingestion, and RAG Q&A with citations. The app
-  proxies `/api/rag/*` and `/api/retrieval/*` through Caddy and uses same-origin
-  `/api/*` for the control-plane API. Sign-in is explicit (no silent SSO
-  redirect) and sign-out performs a full Keycloak logout. It must be served
-  over HTTPS so the browser exposes Web Crypto for PKCE.
+  handles mailbox onboarding (`ensure`/`status`), and then shows the workspace:
+  mail server status, email ingestion, and AI connectors. External AI clients
+  connect through the remote MCP endpoint; the app does not run or configure an
+  LLM runtime. The app proxies `/api/retrieval/*` through Caddy and uses
+  same-origin `/api/*` for the control-plane API. Sign-in is explicit (no
+  silent SSO redirect) and sign-out performs a full Keycloak logout. It must be
+  served over HTTPS so the browser exposes Web Crypto for PKCE.
 - When the environment is `ready`, the app shows an **Open webmail** link to
   `https://mail.rosalind.test` (Bulwark) using the same Keycloak SSO session.
 - Build the static UI with `just ui-install` once, then `just ui-build` or

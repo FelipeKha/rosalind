@@ -8,10 +8,10 @@ per-user data environment**:
 - **Project E — Email Service.** A real, self-hosted email service: one isolated
   Stalwart mailbox per user, a shared webmail, a shared SMTP edge, and a control
   plane that provisions and reconciles the fleet.
-- **Project R — RAG.** A retrieval-and-answer system over the user's personal
-  data: it synchronises the mailbox into the user's Rosalind data environment,
-  derives searchable text, indexes it, retrieves evidence, and answers questions
-  with citations.
+- **Project R — RAG.** A retrieval system over the user's personal data: it
+  synchronises the mailbox into the user's Rosalind data environment, derives
+  searchable text, indexes it, retrieves evidence, and exposes it to external
+  AI clients through the remote MCP connector.
 
 The two projects are separately deployable and separately reasoned about. They
 meet at exactly two seams:
@@ -60,9 +60,10 @@ The email work is split deliberately:
 - **The Email Service gives the user somewhere to actually live.** It is not a
   throwaway ingestion target. It is a usable mailbox with webmail, JMAP for
   clients, and real inbound/outbound SMTP.
-- **The RAG turns that mailbox into knowledge.** It is not the mail server. It
-  copies the source data into the owner's Rosalind environment, derives text and
-  vectors, and answers questions from evidence.
+- **The RAG turns that mailbox into retrievable evidence.** It is not the mail
+  server. It copies the source data into the owner's Rosalind environment,
+  derives text and vectors, and exposes authorized retrieval tools to external
+  AI clients through MCP.
 
 Keeping these separate is what lets either side be replaced. The mail service can
 change providers or internals without rewriting retrieval; the RAG can add
@@ -77,7 +78,7 @@ boundaries, not microservice mandates; locally all three run on one machine.
 |---|---|---|
 | **Control plane** | Shared | Accounts, Keycloak principals, environment registry, deployment lifecycle |
 | **Personal data plane** | Per user | Canonical records, derived content, indexes, object storage, sync state |
-| **Compute plane** | Per project | Mail provisioning/reconcile; source sync, extraction, indexing, retrieval, answer generation |
+| **Compute plane** | Per project | Mail provisioning/reconcile; source sync, extraction, indexing, retrieval, remote MCP connector |
 
 The **control plane never needs unrestricted access to personal content**. The
 **compute plane resolves the user's environment through the registry** and never
@@ -102,7 +103,7 @@ flowchart TB
     subgraph Rag["Project R — RAG"]
         direction TB
         Pipe["Source sync → extract → index"]
-        Search["Retrieval + answer API"]
+        Search["Retrieval + remote MCP connector"]
     end
 
     subgraph Shared["Shared substrate"]
@@ -159,7 +160,7 @@ flowchart TB
         content["content-processing/"]
         indexing["indexing/"]
         retrieval["retrieval/"]
-        rag["rag/"]
+        mcp["mcp/"]
     end
 
     Retired["backend/ · cli/ (retired; out of scope)"]
@@ -195,7 +196,7 @@ adapters ──► application ──► domain
   concrete adapters.
 - **`adapters/inbound/`** — drives the app: HTTP, Temporal workers, JMAP proxy.
 - **`adapters/outbound/`** — driven by the app: Postgres, S3, JMAP client,
-  Keycloak, Docker, embeddings, LLM.
+  Keycloak, Docker, embeddings.
 - The worker/app bootstrap is the only composition root that wires adapters.
 
 This is what makes "client-independent" and "swap the model / runtime / provider"
@@ -257,7 +258,7 @@ The shared `contracts` package (pure standard library) defines:
   hand-off.
 - **Read-only table column contracts** between services (no shared ORM models,
   no cross-service foreign keys).
-- **The retrieval wire contract** between the retrieval and RAG services.
+- **The retrieval wire contract** between retrieval and the MCP connector.
 
 Events and workflow arguments carry **identifiers, hashes, counts, and
 references only**. Never bodies, addresses, raw MIME, attachment bytes,
@@ -653,9 +654,10 @@ cross-tenant routing negatives; and SMTP delivery/queue behavior. See
 
 ## 11. What the RAG is
 
-A personal-data retrieval and answer system over a user's data environment. Its
-first source is the mailbox the Email Service runs, but the architecture is
-source-neutral.
+A personal-data retrieval system over a user's data environment. Its first
+source is the mailbox the Email Service runs, but the architecture is
+source-neutral. External AI clients connect through Rosalind's remote MCP
+connector; Rosalind does not run an LLM runtime.
 
 Responsibilities:
 
@@ -664,10 +666,12 @@ Responsibilities:
 - Derive normalised text and extract attachment text.
 - Chunk, embed, and index for retrieval.
 - Serve structured, lexical, semantic, and hybrid search.
-- Generate grounded answers with validated citations.
+- Expose authorized retrieval tools to external AI clients through the remote
+  MCP connector.
 
-Non-responsibilities: it does not own the mail server, send mail, or edit source
-data. Search and retrieval must work **without** an LLM.
+Non-responsibilities: it does not own the mail server, send mail, edit source
+data, or host/configure the AI model runtime. Search and retrieval must work
+**without** an LLM.
 
 ## 12. The RAG data plane and services
 
@@ -678,7 +682,8 @@ flowchart TB
         CP["content-processing<br/>MIME + attachments"]
         IDX["indexing<br/>chunk + embed"]
         RET["retrieval<br/>FastAPI search"]
-        RAG["rag<br/>FastAPI answer"]
+        MCP["mcp<br/>remote connector"]
+        EXT["External AI client<br/>runs outside Rosalind"]
     end
 
     subgraph Shared["Shared packages"]
@@ -705,16 +710,16 @@ flowchart TB
     IDX -->|chunks + vectors| IND
     RET -->|read| SRC
     RET -->|read| IND
-    RAG -->|HTTP| RET
-    RAG -->|LLM| LLM["Local LLM<br/>(Ollama-compatible)"]
+    EXT -->|OAuth + MCP| MCP
+    MCP -->|internal mTLS HTTP| RET
 
     SI --- CON
     CP --- CON
     IDX --- CON
     RET --- CON
-    RAG --- CON
+    MCP --- CON
     RET --- ID
-    RAG --- ID
+    MCP --- ID
 ```
 
 ### 12.1 Service catalog
@@ -725,7 +730,7 @@ flowchart TB
 | **content-processing** | `rosalind_content_processing` | MIME parsing, body normalisation, attachment text | `ProcessEmailWorkflow` / `DeleteEmailContentWorkflow` on `content-processing` |
 | **indexing** | `rosalind_indexing` | Chunking, BGE-M3 embeddings, lexical/vector index rows | `IndexContentWorkflow`, reindex/activate/reconcile on `indexing` |
 | **retrieval** | `rosalind_retrieval` | Read-only hybrid search API | FastAPI (synchronous, bounded) |
-| **rag** | `rosalind_rag` | Retrieval → context → LLM → citations | FastAPI |
+| **mcp** | `rosalind_mcp` | Remote MCP connector: OAuth, connector grants, retrieval tools | MCP Streamable HTTP |
 | **contracts** | `rosalind_contracts` | Pure event/schema/retrieval contracts | — |
 | **identity** | `rosalind_identity` | Shared auth + environment resolution | — |
 
@@ -1009,39 +1014,36 @@ returned).
 Budgets (`lexical_k`, `semantic_k`, `fused_k`, `rerank_k`, `window_k`) are
 **server configuration**, never agent input. `limit` is hard-capped at 25.
 
-## 17. RAG answers
+## 17. External AI clients and MCP
 
-The answer service consumes the retrieval service; it does not query indexing
-tables itself.
+There is no in-app answer service or model runtime inside Rosalind. External AI
+clients (for example agents backed by a local Ollama model) run outside the
+platform and connect through the remote MCP connector at
+`https://mcp.rosalind.test`.
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
-    participant RAG as RAG service
+    participant C as External AI client
+    participant MCP as MCP connector
     participant RET as Retrieval service
-    participant L as LLM (local)
 
-    C->>RAG: question + filters
-    RAG->>RET: search (forward bearer token, view=full)
-    RET-->>RAG: evidence + citations + warnings
-    alt no evidence
-        RAG-->>C: abstain (insufficient evidence)
-    else evidence
-        RAG->>RAG: build bounded context [E1]..[En]
-        RAG->>L: system + user prompt (evidence untrusted)
-        L-->>RAG: answer with [E#] markers
-        RAG->>RAG: validate cited markers against supplied evidence
-        RAG-->>C: answer + validated citations
-    end
+    C->>MCP: MCP request + OAuth token
+    MCP->>MCP: validate token, active connector grant, scope
+    MCP->>RET: internal workload request + signed user context
+    RET->>RET: re-check grant/scope, resolve environment, read-only query
+    RET-->>MCP: bounded evidence + citations + warnings
+    MCP-->>C: tool result
+    C->>C: generate answer and cite returned evidence
 ```
 
-- Context is token-budgeted, rank-ordered, de-duplicated by chunk.
-- The system prompt separates instructions from untrusted evidence and requires
-  `INSUFFICIENT_EVIDENCE` when the evidence does not support an answer.
-- Citations are parsed from markers and **validated against the evidence actually
-  supplied**; invented markers are dropped.
-- The LLM is a provider-independent adapter (Ollama-compatible by default). It is
-  never the source of truth, and it never sees data beyond the retrieved context.
+- The external AI client owns model selection, prompt construction, answer
+  generation, and citation presentation.
+- Rosalind exposes bounded retrieval tools (`search_emails`, `get_email`) with
+  explicit scopes and per-connection connector grants.
+- OAuth/Keycloak authorizes the connector; the external token is never
+  forwarded to internal retrieval services.
+- Rosalind never receives model configuration, API keys, or prompts from the
+  external provider.
 
 The retrieval wire contract (`rosalind_contracts.retrieval`) carries identifiers,
 text, scores, and warnings — no credentials or tokens (the raw token is forwarded
@@ -1129,12 +1131,12 @@ flowchart TB
     EmailSvc --> KC
     EmailSvc --> Temporal
 
-    RAGSvc["RAG"] --> Control
-    RAGSvc --> EnvA
-    RAGSvc --> EnvB
-    RAGSvc --> MailS3
-    RAGSvc --> Temporal
-    RAGSvc --> KC
+    ComputeSvc["Project R compute + MCP"] --> Control
+    ComputeSvc --> EnvA
+    ComputeSvc --> EnvB
+    ComputeSvc --> MailS3
+    ComputeSvc --> Temporal
+    ComputeSvc --> KC
 ```
 
 ### 21.1 What "the same database" means in practice
@@ -1179,7 +1181,7 @@ validate cross-service references through the shared column contracts and
 application-level checks. `pgvector` and `pg_search` are provisioned before
 `indexing` migrations run.
 
-## 22. End-to-end: from a received email to an answer
+## 22. End-to-end: from a received email to external AI retrieval
 
 ```mermaid
 flowchart LR
@@ -1192,14 +1194,15 @@ flowchart LR
     CP -->|text| DB
     CP -->|content.ready| IDX["indexing"]
     IDX -->|chunks + vectors| DB
-    User["User asks a question"] --> RAG["rag"]
-    RAG --> RET["retrieval"]
+    Client["External AI client"] -->|OAuth + MCP| MCP["mcp connector"]
+    MCP --> RET["retrieval"]
     RET -->|evidence| DB
-    RAG -->|grounded answer + citations| User
+    MCP -->|tool results| Client
 ```
 
 This is the loop the two projects exist to close: the Email Service makes mail
-real and available, and the RAG makes it answerable.
+real and available, and the retrieval + MCP connector surface makes it usable by
+external AI clients without hosting the model inside Rosalind.
 
 ---
 
@@ -1210,15 +1213,15 @@ Python 3.14+ · uv · FastAPI · Pydantic v2 · pydantic-settings
 SQLAlchemy 2 · psycopg 3 · Alembic · Temporal · httpx
 PostgreSQL/ParadeDB (pg_search BM25, pgvector HNSW)
 FlagEmbedding (BGE-M3 embeddings, bge-reranker-v2-m3) · TEI (optional)
-Ollama-compatible LLM runtime · Keycloak · SeaweedFS (S3) · Docker · Caddy
+Remote MCP connector (Streamable HTTP) · Keycloak · SeaweedFS (S3) · Docker · Caddy
 Postfix · Dovecot (SQL SASL) · Stalwart · Bulwark
 pytest · Hypothesis · Testcontainers · Ruff · mypy · just
 Bandit · pip-audit · Gitleaks · Hadolint · Trivy · ShellCheck · shfmt
 ```
 
-Deployables are deliberately modest: a single FastAPI retrieval/answer pair, a
-small number of Temporal workers, one control-plane worker/API, and the mail
-edge. No Kafka, Celery/Redis, Elasticsearch, Kubernetes, or graph database is
+Deployables are deliberately modest: a FastAPI retrieval service, the remote
+MCP connector, a small number of Temporal workers, one control-plane
+worker/API, and the mail edge. No Kafka, Celery/Redis, Elasticsearch, Kubernetes, or graph database is
 introduced without a measured need.
 
 ---
@@ -1282,7 +1285,8 @@ The load-bearing invariants for these two projects:
   [`…indexing-service.md`](docs/features/source_ingestion/rosalind-indexing-service.md) —
   pipeline service specifications.
 - [`docs/features/rag/rosalind-rag-implementation-plan.md`](docs/features/rag/rosalind-rag-implementation-plan.md) —
-  end-to-end RAG plan.
+  historical RAG answer plan; in-app answer generation is superseded by the
+  external-MCP connector flow.
 - [`docs/rosalind-docker-mvp-implementation-plan.md`](docs/rosalind-docker-mvp-implementation-plan.md) —
   per-user mail environments.
 - [`docs/adrs/ADR-001-per-user-mail-environment.md`](docs/adrs/ADR-001-per-user-mail-environment.md),

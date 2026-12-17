@@ -1,9 +1,12 @@
 # Rosalind — RAG Implementation Plan
 
-**Status:** Implementation plan  
-**Initial scope:** Email RAG MVP  
-**Architecture:** Per-user personal data environments; portable compute plane  
-**Primary technologies:** Python, FastAPI, PostgreSQL, pgvector, PostgreSQL full-text search, Haystack, Temporal  
+**Status:** Superseded for answer generation — the in-app RAG answer service
+and LLM runtime were retired. External AI clients now connect through the
+remote MCP connector; retrieval remains as specified below.
+**Historical status:** Implementation plan
+**Initial scope:** Email RAG MVP
+**Architecture:** Per-user personal data environments; portable compute plane
+**Primary technologies:** Python, FastAPI, PostgreSQL, pgvector, PostgreSQL full-text search, Haystack, Temporal
 **Generation model:** Provider-independent; select and validate the first local/private runtime during implementation
 
 ---

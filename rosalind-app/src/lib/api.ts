@@ -25,6 +25,7 @@ export interface PortalConfig {
   keycloak_realm: string;
   client_id: string;
   bulwark_url?: string;
+  mcp_url?: string;
 }
 
 export interface OnboardingStatus {
@@ -37,11 +38,16 @@ export interface OnboardingStatus {
   failure_message?: string;
 }
 
-export interface LlmStatus {
-  connected: boolean;
-  model: string;
-  model_available: boolean | null;
-  error_code: string | null;
+export interface ConnectorGrant {
+  connection_id: string;
+  oauth_client_id: string;
+  client_display_name: string | null;
+  granted_scopes: string[];
+  status: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  revocation_reason: string | null;
 }
 
 export interface IngestionStatus {
@@ -68,29 +74,6 @@ export interface IngestionCounts {
   contents_extracted: number;
   resources_indexed: number;
   chunks_indexed: number;
-}
-
-export type RagMode = "hybrid" | "lexical" | "semantic";
-
-export interface Citation {
-  marker: string;
-  resource_id: string;
-  chunk_id: string;
-  thread_id: string | null;
-  subject: string | null;
-  sender: string | null;
-  sent_at: string | null;
-  quoted_text: string | null;
-}
-
-export interface AnswerResponse {
-  request_id: string;
-  retrieval_request_id: string;
-  answer: string;
-  citations: Citation[];
-  insufficient_evidence: boolean;
-  warnings: string[];
-  model: string | null;
 }
 
 function errorDetail(body: unknown): string {

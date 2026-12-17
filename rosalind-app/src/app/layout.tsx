@@ -4,7 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Rosalind — Your private data space",
-  description: "Rosalind mailbox, email ingestion, and private RAG workspace.",
+  description: "Rosalind mailbox, email ingestion, and AI connector workspace.",
 };
 
 export default function RootLayout({

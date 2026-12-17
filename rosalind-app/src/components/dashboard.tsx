@@ -3,10 +3,9 @@
 import { ExternalLink, LogOut } from "lucide-react";
 import type Keycloak from "keycloak-js";
 
+import { ConnectorsCard } from "@/components/connectors-card";
 import { IngestionCard } from "@/components/ingestion-card";
-import { LlmStatusCard } from "@/components/llm-status-card";
 import { MailServerCard } from "@/components/mail-server-card";
-import { RagChat } from "@/components/rag-chat";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -43,8 +42,8 @@ export function Dashboard({
               {mailAddress ?? "Your account"}
             </CardTitle>
             <CardDescription>
-              Ingestion, retrieval, and answers are scoped to the account signed
-              in through Keycloak.
+              Mailbox ingestion and external AI connector access are scoped to
+              the account signed in through Keycloak.
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -74,8 +73,9 @@ export function Dashboard({
           keycloak={keycloak}
           onSessionExpired={onSessionExpired}
         />
-        <LlmStatusCard
+        <ConnectorsCard
           keycloak={keycloak}
+          mcpUrl={config?.mcp_url ?? "https://mcp.rosalind.test"}
           onSessionExpired={onSessionExpired}
         />
         <IngestionCard
@@ -84,7 +84,6 @@ export function Dashboard({
           onSessionExpired={onSessionExpired}
         />
       </div>
-      <RagChat keycloak={keycloak} onSessionExpired={onSessionExpired} />
     </div>
   );
 }
