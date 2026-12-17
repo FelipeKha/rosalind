@@ -85,6 +85,19 @@ kcadm config credentials \
 
 # Apply the local-part signup user profile and the custom login theme.
 keycloak_http="${KEYCLOAK_KCADM_SERVER}"
+put_admin() {
+	local url="$1"
+	shift
+	local status
+	status=$(curl -sS -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $admin_token" "$@" "$url")
+	case "$status" in
+	200 | 204 | 409) return 0 ;;
+	*)
+		echo "Keycloak admin PUT failed ($status): $url" >&2
+		return 1
+		;;
+	esac
+}
 admin_token=$(curl -fsS -X POST "$keycloak_http/realms/master/protocol/openid-connect/token" \
 	-d client_id=admin-cli \
 	-d username="$KEYCLOAK_ADMIN_USER" \
@@ -266,6 +279,7 @@ ensure_audience_client_scope() {
 	local name="$1"
 	local description="$2"
 	local audience="$3"
+	local audience_type="${4:-client}"
 	ensure_client_scope "$name" "$description" false
 	local scope_id mapper_id config
 	scope_id=$(scope_id_for_name "$name")
@@ -279,7 +293,11 @@ except Exception:
     items = []
 print(next((item.get("id", "") for item in items if item.get("name") == name), ""))
 ' "$name" 2>/dev/null || true)
-	config="{\"included.client.audience\":\"$audience\",\"id.token.claim\":\"false\",\"access.token.claim\":\"true\",\"lightweight.claim\":\"false\"}"
+	if [[ "$audience_type" == "custom" ]]; then
+		config="{\"included.custom.audience\":\"$audience\",\"id.token.claim\":\"false\",\"access.token.claim\":\"true\",\"lightweight.claim\":\"false\"}"
+	else
+		config="{\"included.client.audience\":\"$audience\",\"id.token.claim\":\"false\",\"access.token.claim\":\"true\",\"lightweight.claim\":\"false\"}"
+	fi
 	if [[ -n "$mapper_id" ]]; then
 		kcadm update "client-scopes/$scope_id/protocol-mappers/models/$mapper_id" -r rosalind \
 			-s name="$name" \
@@ -297,11 +315,96 @@ print(next((item.get("id", "") for item in items if item.get("name") == name), "
 	fi
 }
 
+mcp_resource_url="${ROSALIND_MCP_RESOURCE_URL:-https://mcp.rosalind.test/}"
+cimd_trusted_domains="${ROSALIND_CIMD_TRUSTED_DOMAINS:-localhost,127.0.0.1,claude.ai,vscode.dev,code.visualstudio.com}"
+cimd_allow_http_scheme="${ROSALIND_CIMD_ALLOW_HTTP_SCHEME:-false}"
+cimd_restrict_same_domain="${ROSALIND_CIMD_RESTRICT_SAME_DOMAIN:-false}"
+
 ensure_client_scope "email:search" "Search email metadata and snippets" true
 ensure_client_scope "email:read" "Read the content of an identified email" true
 ensure_client_scope "retrieval:internal" "Call the internal retrieval API as a workload" false
-ensure_audience_client_scope "rosalind-mcp-audience" "Adds the Rosalind MCP resource audience" "rosalind-mcp"
+ensure_audience_client_scope "rosalind-mcp-audience" "Adds the Rosalind MCP resource audience" "$mcp_resource_url" custom
 ensure_audience_client_scope "rosalind-retrieval-audience" "Adds the internal retrieval audience" "rosalind-retrieval"
+
+cimd_profiles_json=$(
+	python3 - "$cimd_allow_http_scheme" "$cimd_trusted_domains" "$cimd_restrict_same_domain" <<'PY'
+import json
+import sys
+
+allow_http, domains, restrict = sys.argv[1:4]
+trusted = [item.strip() for item in domains.split(",") if item.strip()]
+profile = {
+    "profiles": [
+        {
+            "name": "cimd-profile",
+            "description": "OAuth Client ID Metadata Document clients for Rosalind MCP",
+            "executors": [
+                {
+                    "executor": "client-id-metadata-document",
+                    "configuration": {
+                        "cimd-allow-http-scheme": allow_http,
+                        "cimd-allow-permitted-domains": trusted,
+                        "cimd-restrict-same-domain": restrict,
+                        "cimd-required-properties": ["client_name", "redirect_uris"],
+                        "only-allow-confidential-client": "false",
+                    },
+                }
+            ],
+        }
+    ]
+}
+print(json.dumps(profile))
+PY
+)
+cimd_schemes='["https"]'
+if [[ "$cimd_allow_http_scheme" == "true" ]]; then
+	cimd_schemes='["https","http"]'
+fi
+cimd_policies_json=$(
+	python3 - "$cimd_trusted_domains" "$cimd_schemes" <<'PY'
+import json
+import sys
+
+domains, schemes_raw = sys.argv[1:3]
+trusted = [item.strip() for item in domains.split(",") if item.strip()]
+schemes = json.loads(schemes_raw)
+policy = {
+    "policies": [
+        {
+            "name": "cimd-policy",
+            "description": "Apply the CIMD profile when client_id is a URL",
+            "enabled": True,
+            "conditions": [
+                {
+                    "condition": "client-id-uri",
+                    "configuration": {
+                        "client-id-uri-scheme": schemes,
+                        "client-id-uri-allow-permitted-domains": trusted,
+                    },
+                }
+            ],
+            "profiles": ["cimd-profile"],
+        }
+    ]
+}
+print(json.dumps(policy))
+PY
+)
+put_admin \
+	"${keycloak_http}/admin/realms/rosalind/client-policies/profiles" \
+	-H "Content-Type: application/json" \
+	--data "$cimd_profiles_json"
+put_admin \
+	"${keycloak_http}/admin/realms/rosalind/client-policies/policies" \
+	-H "Content-Type: application/json" \
+	--data "$cimd_policies_json"
+
+for scope_name in basic profile email email:search email:read rosalind-mcp-audience; do
+	scope_id=$(scope_id_for_name "$scope_name")
+	if [[ -n "$scope_id" ]]; then
+		put_admin "${keycloak_http}/admin/realms/rosalind/default-default-client-scopes/${scope_id}"
+	fi
+done
 
 assign_client_scope() {
 	local client_uuid="$1"
@@ -313,9 +416,7 @@ assign_client_scope() {
 		echo "Client scope '$scope_name' not found" >&2
 		return 1
 	fi
-	curl -fsS -o /dev/null -X PUT \
-		-H "Authorization: Bearer $admin_token" \
-		"${keycloak_http}/admin/realms/rosalind/clients/${client_uuid}/${kind}-client-scopes/${scope_id}"
+	put_admin "${keycloak_http}/admin/realms/rosalind/clients/${client_uuid}/${kind}-client-scopes/${scope_id}"
 }
 
 remove_client_scope() {
@@ -474,7 +575,8 @@ if [[ ! -f mcp/.env ]]; then
 fi
 update_env mcp/.env \
 	"ROSALIND_MCP_WORKLOAD_CLIENT_SECRET=$mcp_secret" \
-	"ROSALIND_MCP_INTERNAL_PRIVATE_KEY_PATH=$key_dir/internal_context_private.pem"
+	"ROSALIND_MCP_INTERNAL_PRIVATE_KEY_PATH=$key_dir/internal_context_private.pem" \
+	"ROSALIND_MCP_KEYCLOAK_AUDIENCE=$mcp_resource_url"
 chmod 600 mcp/.env
 
 if [[ ! -f retrieval/.env ]]; then

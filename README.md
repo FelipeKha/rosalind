@@ -116,20 +116,44 @@ retired.
 ## Connect an MCP client
 
 Rosalind exposes its remote MCP server at `https://mcp.rosalind.test/mcp`
-(Streamable HTTP). Authentication uses Keycloak OAuth with pre-registered
-public clients and PKCE; Dynamic Client Registration is not enabled.
+(Streamable HTTP). Authentication uses Keycloak OAuth with Authorization Code +
+PKCE and token audience binding. Keycloak runs with the experimental `cimd` feature enabled in
+`docker-compose.yml`.
 
-Pre-registered clients live in `keycloak/rosalind-realm.json` and are kept in
-sync by `keycloak/scripts/bootstrap-dev.sh`:
+External AI clients can use **OAuth Client ID Metadata Documents (CIMD)**:
+host a metadata JSON document at an HTTPS URL with a non-root path, then use
+that URL as the client ID. Example metadata:
 
-- `rosalind-mcp` — generic external MCP client; add its loopback redirect URI
-  to the client if your client needs a different callback.
+```json
+{
+  "client_id": "https://client.example/oauth/rosalind-client.json",
+  "client_name": "My AI client",
+  "redirect_uris": ["http://127.0.0.1:6274/oauth/callback"],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none"
+}
+```
+
+The CIMD client policy and profile are in `keycloak/rosalind-realm.json` and
+reconciled by `keycloak/scripts/bootstrap-dev.sh`. The trusted metadata/domain
+allowlist is configurable with `ROSALIND_CIMD_TRUSTED_DOMAINS`; local development
+can allow HTTP metadata URLs with `ROSALIND_CIMD_ALLOW_HTTP_SCHEME=true`
+(production must keep it `false`). Connector scopes `email:search` and
+`email:read` are granted as default realm client scopes, and the MCP resource
+audience is `https://mcp.rosalind.test/` (via the `rosalind-mcp-audience` scope).
+
+Pre-registered public clients remain supported for MCP Inspector, first-party
+integrations, and clients without CIMD:
+
+- `rosalind-mcp` — generic pre-registered MCP client; add its loopback redirect
+  URI to the client if your client needs a different callback.
 - `rosalind-mcp-inspector` — MCP Inspector, with callback
   `http://127.0.0.1:6274/oauth/callback` and default scopes `email:search` and
   `email:read`.
 
 For MCP Inspector, trust the local Caddy CA in the Node process and connect
-using `rosalind-mcp-inspector` (not Dynamic Client Registration):
+using either CIMD or the pre-registered `rosalind-mcp-inspector` client:
 
 ```bash
 export NODE_EXTRA_CA_CERTS="$HOME/.rosalind/ca/rootCA.pem"

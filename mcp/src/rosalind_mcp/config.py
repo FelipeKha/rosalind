@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     auth_enabled: bool = True
     keycloak_url: str = "https://auth.rosalind.test"
     keycloak_realm: str = "rosalind"
-    keycloak_audience: str = "rosalind-mcp"
+    keycloak_audience: str = "https://mcp.rosalind.test/"
     enforce_scopes: bool = False
     dev_account_id: uuid.UUID | None = None
 

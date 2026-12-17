@@ -5,8 +5,10 @@ from __future__ import annotations
 import uuid
 from functools import lru_cache
 from typing import Any
+from urllib.parse import urlparse
 
 from mcp.server.auth.routes import create_protected_resource_routes
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
 from rosalind_contracts import SCOPE_EMAIL_READ, SCOPE_EMAIL_SEARCH
 from rosalind_identity import VerifiedToken
@@ -98,7 +100,27 @@ def create_app(
     configure_logging(current.log_level, current.log_format)
     connector = service or _LazyService(get_service)
     server = build_mcp_server(current, connector)
-    app = server.streamable_http_app()
+    parsed_public_url = urlparse(current.public_url)
+    public_host = parsed_public_url.netloc or current.public_url
+    allowed_hosts = [public_host, "127.0.0.1:*", "localhost:*", "[::1]:*"]
+    if parsed_public_url.hostname:
+        allowed_hosts.append(f"{parsed_public_url.hostname}:*")
+    allowed_origins = [
+        "http://127.0.0.1:*",
+        "http://localhost:*",
+        "http://[::1]:*",
+    ]
+    if parsed_public_url.scheme and parsed_public_url.netloc:
+        allowed_origins.append(
+            f"{parsed_public_url.scheme}://{parsed_public_url.netloc}"
+        )
+    app = server.streamable_http_app(
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=allowed_hosts,
+            allowed_origins=allowed_origins,
+        )
+    )
 
     if current.auth_enabled:
         metadata_routes = create_protected_resource_routes(

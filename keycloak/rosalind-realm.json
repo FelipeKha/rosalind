@@ -6,6 +6,17 @@
   "registrationAllowed": true,
   "registrationEmailAsUsername": true,
   "editUsernameAllowed": false,
+  "defaultDefaultClientScopes": [
+    "basic",
+    "profile",
+    "email",
+    "email:search",
+    "email:read",
+    "rosalind-mcp-audience"
+  ],
+  "defaultOptionalClientScopes": [
+    "offline_access"
+  ],
   "loginWithEmailAllowed": true,
   "resetPasswordAllowed": true,
   "verifyEmail": false,
@@ -331,6 +342,64 @@
       ]
     }
   ],
+  "clientProfiles": {
+    "profiles": [
+      {
+        "name": "cimd-profile",
+        "description": "OAuth Client ID Metadata Document clients for Rosalind MCP",
+        "executors": [
+          {
+            "executor": "client-id-metadata-document",
+            "configuration": {
+              "cimd-allow-http-scheme": "false",
+              "cimd-allow-permitted-domains": [
+                "localhost",
+                "127.0.0.1",
+                "claude.ai",
+                "vscode.dev",
+                "code.visualstudio.com"
+              ],
+              "cimd-restrict-same-domain": "false",
+              "cimd-required-properties": [
+                "client_name",
+                "redirect_uris"
+              ],
+              "only-allow-confidential-client": "false"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "clientPolicies": {
+    "policies": [
+      {
+        "name": "cimd-policy",
+        "description": "Apply the CIMD profile when client_id is an HTTPS URL",
+        "enabled": true,
+        "conditions": [
+          {
+            "condition": "client-id-uri",
+            "configuration": {
+              "client-id-uri-scheme": [
+                "https"
+              ],
+              "client-id-uri-allow-permitted-domains": [
+                "localhost",
+                "127.0.0.1",
+                "claude.ai",
+                "vscode.dev",
+                "code.visualstudio.com"
+              ]
+            }
+          }
+        ],
+        "profiles": [
+          "cimd-profile"
+        ]
+      }
+    ]
+  },
   "clientScopes": [
     {
       "name": "roles",
@@ -916,7 +985,7 @@
           "protocolMapper": "oidc-audience-mapper",
           "consentRequired": false,
           "config": {
-            "included.client.audience": "rosalind-mcp",
+            "included.custom.audience": "https://mcp.rosalind.test/",
             "id.token.claim": "false",
             "access.token.claim": "true",
             "lightweight.claim": "false"
