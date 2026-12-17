@@ -125,6 +125,38 @@
       "consentRequired": true
     },
     {
+      "clientId": "rosalind-mcp-inspector",
+      "name": "Rosalind MCP Inspector",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "redirectUris": [
+        "http://localhost:6274/oauth/callback",
+        "http://127.0.0.1:6274/oauth/callback"
+      ],
+      "webOrigins": [
+        "http://localhost:6274",
+        "http://127.0.0.1:6274"
+      ],
+      "defaultClientScopes": [
+        "basic",
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "email",
+        "rosalind-mcp-audience",
+        "email:search",
+        "email:read"
+      ],
+      "consentRequired": true
+    },
+    {
       "clientId": "rosalind-control-api",
       "name": "Rosalind Control API",
       "enabled": true,

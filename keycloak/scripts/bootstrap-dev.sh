@@ -229,6 +229,109 @@ echo "Bulwark OAuth/session secrets written to $bulwark_env"
 # MCP connector dev secrets (workload client + internal-context signing key)
 # ---------------------------------------------------------------------------
 
+scope_id_for_name() {
+	local name="$1"
+	kcadm get client-scopes -r rosalind --fields id,name 2>/dev/null |
+		python3 -c '
+import json, sys
+name = sys.argv[1]
+try:
+    items = json.load(sys.stdin)
+except Exception:
+    items = []
+print(next((item.get("id", "") for item in items if item.get("name") == name), ""))
+' "$name" 2>/dev/null || true
+}
+
+ensure_client_scope() {
+	local name="$1"
+	local description="$2"
+	local consent_screen="${3:-false}"
+	local scope_id
+	scope_id=$(scope_id_for_name "$name")
+	if [[ -z "$scope_id" ]]; then
+		kcadm create client-scopes -r rosalind \
+			-s "name=$name" \
+			-s "description=$description" \
+			-s protocol=openid-connect \
+			-s "attributes={\"include.in.token.scope\":\"true\",\"display.on.consent.screen\":\"$consent_screen\"}" >/dev/null
+		return
+	fi
+	kcadm update "client-scopes/$scope_id" -r rosalind \
+		-s "description=$description" \
+		-s "attributes={\"include.in.token.scope\":\"true\",\"display.on.consent.screen\":\"$consent_screen\"}" >/dev/null
+}
+
+ensure_audience_client_scope() {
+	local name="$1"
+	local description="$2"
+	local audience="$3"
+	ensure_client_scope "$name" "$description" false
+	local scope_id mapper_id config
+	scope_id=$(scope_id_for_name "$name")
+	mapper_id=$(kcadm get "client-scopes/$scope_id/protocol-mappers/models" -r rosalind --fields id,name 2>/dev/null |
+		python3 -c '
+import json, sys
+name = sys.argv[1]
+try:
+    items = json.load(sys.stdin)
+except Exception:
+    items = []
+print(next((item.get("id", "") for item in items if item.get("name") == name), ""))
+' "$name" 2>/dev/null || true)
+	config="{\"included.client.audience\":\"$audience\",\"id.token.claim\":\"false\",\"access.token.claim\":\"true\",\"lightweight.claim\":\"false\"}"
+	if [[ -n "$mapper_id" ]]; then
+		kcadm update "client-scopes/$scope_id/protocol-mappers/models/$mapper_id" -r rosalind \
+			-s name="$name" \
+			-s protocol=openid-connect \
+			-s protocolMapper=oidc-audience-mapper \
+			-s consentRequired=false \
+			-s "config=$config" >/dev/null
+	else
+		kcadm create "client-scopes/$scope_id/protocol-mappers/models" -r rosalind \
+			-s name="$name" \
+			-s protocol=openid-connect \
+			-s protocolMapper=oidc-audience-mapper \
+			-s consentRequired=false \
+			-s "config=$config" >/dev/null
+	fi
+}
+
+ensure_client_scope "email:search" "Search email metadata and snippets" true
+ensure_client_scope "email:read" "Read the content of an identified email" true
+ensure_client_scope "retrieval:internal" "Call the internal retrieval API as a workload" false
+ensure_audience_client_scope "rosalind-mcp-audience" "Adds the Rosalind MCP resource audience" "rosalind-mcp"
+ensure_audience_client_scope "rosalind-retrieval-audience" "Adds the internal retrieval audience" "rosalind-retrieval"
+
+assign_client_scope() {
+	local client_uuid="$1"
+	local kind="$2"
+	local scope_name="$3"
+	local scope_id
+	scope_id=$(scope_id_for_name "$scope_name")
+	if [[ -z "$scope_id" ]]; then
+		echo "Client scope '$scope_name' not found" >&2
+		return 1
+	fi
+	curl -fsS -o /dev/null -X PUT \
+		-H "Authorization: Bearer $admin_token" \
+		"${keycloak_http}/admin/realms/rosalind/clients/${client_uuid}/${kind}-client-scopes/${scope_id}"
+}
+
+remove_client_scope() {
+	local client_uuid="$1"
+	local kind="$2"
+	local scope_name="$3"
+	local scope_id
+	scope_id=$(scope_id_for_name "$scope_name")
+	if [[ -z "$scope_id" ]]; then
+		return 0
+	fi
+	curl -fsS -o /dev/null -X DELETE \
+		-H "Authorization: Bearer $admin_token" \
+		"${keycloak_http}/admin/realms/rosalind/clients/${client_uuid}/${kind}-client-scopes/${scope_id}" || true
+}
+
 mcp_secret="${ROSALIND_MCP_WORKLOAD_CLIENT_SECRET:-}"
 if [[ -z "$mcp_secret" ]]; then
 	mcp_secret=$(openssl rand -hex 32)
@@ -252,8 +355,80 @@ kcadm update "clients/$mcp_workload_id" -r rosalind \
 	-s "secret=$mcp_secret" \
 	-s publicClient=false \
 	-s standardFlowEnabled=false \
-	-s serviceAccountsEnabled=true \
-	-s 'defaultClientScopes=["rosalind-retrieval-audience","retrieval:internal"]' >/dev/null
+	-s serviceAccountsEnabled=true >/dev/null
+assign_client_scope "$mcp_workload_id" default "rosalind-retrieval-audience"
+assign_client_scope "$mcp_workload_id" default "retrieval:internal"
+
+mcp_client_json=$(kcadm get clients -r rosalind -q clientId=rosalind-mcp --fields id 2>/dev/null || true)
+if [[ "$mcp_client_json" != *'"id"'* ]]; then
+	kcadm create clients -r rosalind \
+		-s clientId=rosalind-mcp \
+		-s "name=Rosalind MCP" \
+		-s enabled=true \
+		-s publicClient=true \
+		-s standardFlowEnabled=true \
+		-s directAccessGrantsEnabled=false \
+		-s serviceAccountsEnabled=false \
+		-s consentRequired=true \
+		-s 'attributes={"pkce.code.challenge.method":"S256"}' \
+		-s 'redirectUris=["http://localhost:6277/*","http://127.0.0.1:6277/*"]' \
+		-s 'webOrigins=["http://localhost:6277","http://127.0.0.1:6277"]' \
+		-s 'defaultClientScopes=["basic","web-origins","acr","profile","roles","email","rosalind-mcp-audience"]' \
+		-s 'optionalClientScopes=["retrieval:search","email:search","email:read"]' >/dev/null
+	mcp_client_json=$(kcadm get clients -r rosalind -q clientId=rosalind-mcp --fields id)
+fi
+mcp_client_id=$(printf '%s' "$mcp_client_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+kcadm update "clients/$mcp_client_id" -r rosalind \
+	-s "name=Rosalind MCP" \
+	-s enabled=true \
+	-s publicClient=true \
+	-s standardFlowEnabled=true \
+	-s directAccessGrantsEnabled=false \
+	-s serviceAccountsEnabled=false \
+	-s consentRequired=true \
+	-s 'attributes={"pkce.code.challenge.method":"S256"}' \
+	-s 'redirectUris=["http://localhost:6277/*","http://127.0.0.1:6277/*"]' \
+	-s 'webOrigins=["http://localhost:6277","http://127.0.0.1:6277"]' >/dev/null
+assign_client_scope "$mcp_client_id" default "rosalind-mcp-audience"
+remove_client_scope "$mcp_client_id" default "rosalind-audience"
+assign_client_scope "$mcp_client_id" optional "retrieval:search"
+assign_client_scope "$mcp_client_id" optional "email:search"
+assign_client_scope "$mcp_client_id" optional "email:read"
+remove_client_scope "$mcp_client_id" optional "rag:query"
+
+mcp_inspector_json=$(kcadm get clients -r rosalind -q clientId=rosalind-mcp-inspector --fields id 2>/dev/null || true)
+if [[ "$mcp_inspector_json" != *'"id"'* ]]; then
+	kcadm create clients -r rosalind \
+		-s clientId=rosalind-mcp-inspector \
+		-s "name=Rosalind MCP Inspector" \
+		-s enabled=true \
+		-s publicClient=true \
+		-s standardFlowEnabled=true \
+		-s directAccessGrantsEnabled=false \
+		-s serviceAccountsEnabled=false \
+		-s consentRequired=true \
+		-s 'attributes={"pkce.code.challenge.method":"S256"}' \
+		-s 'redirectUris=["http://localhost:6274/oauth/callback","http://127.0.0.1:6274/oauth/callback"]' \
+		-s 'webOrigins=["http://localhost:6274","http://127.0.0.1:6274"]' \
+		-s 'defaultClientScopes=["basic","web-origins","acr","profile","roles","email","rosalind-mcp-audience","email:search","email:read"]' >/dev/null
+	mcp_inspector_json=$(kcadm get clients -r rosalind -q clientId=rosalind-mcp-inspector --fields id)
+fi
+mcp_inspector_id=$(printf '%s' "$mcp_inspector_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+kcadm update "clients/$mcp_inspector_id" -r rosalind \
+	-s "name=Rosalind MCP Inspector" \
+	-s enabled=true \
+	-s publicClient=true \
+	-s standardFlowEnabled=true \
+	-s directAccessGrantsEnabled=false \
+	-s serviceAccountsEnabled=false \
+	-s consentRequired=true \
+	-s 'attributes={"pkce.code.challenge.method":"S256"}' \
+	-s 'redirectUris=["http://localhost:6274/oauth/callback","http://127.0.0.1:6274/oauth/callback"]' \
+	-s 'webOrigins=["http://localhost:6274","http://127.0.0.1:6274"]' >/dev/null
+assign_client_scope "$mcp_inspector_id" default "rosalind-mcp-audience"
+assign_client_scope "$mcp_inspector_id" default "email:search"
+assign_client_scope "$mcp_inspector_id" default "email:read"
+remove_client_scope "$mcp_inspector_id" default "rosalind-audience"
 
 key_dir="$HOME/.rosalind/mcp/keys"
 mkdir -p "$key_dir"

@@ -113,6 +113,32 @@ until the reconciler/workflow reports `ready`. See
 for the architecture. The legacy static mail stack (`email-server/`) has been
 retired.
 
+## Connect an MCP client
+
+Rosalind exposes its remote MCP server at `https://mcp.rosalind.test/mcp`
+(Streamable HTTP). Authentication uses Keycloak OAuth with pre-registered
+public clients and PKCE; Dynamic Client Registration is not enabled.
+
+Pre-registered clients live in `keycloak/rosalind-realm.json` and are kept in
+sync by `keycloak/scripts/bootstrap-dev.sh`:
+
+- `rosalind-mcp` — generic external MCP client; add its loopback redirect URI
+  to the client if your client needs a different callback.
+- `rosalind-mcp-inspector` — MCP Inspector, with callback
+  `http://127.0.0.1:6274/oauth/callback` and default scopes `email:search` and
+  `email:read`.
+
+For MCP Inspector, trust the local Caddy CA in the Node process and connect
+using `rosalind-mcp-inspector` (not Dynamic Client Registration):
+
+```bash
+export NODE_EXTRA_CA_CERTS="$HOME/.rosalind/ca/rootCA.pem"
+npx @modelcontextprotocol/inspector
+```
+
+The first successful MCP call activates a connector grant visible in the app's
+**AI connectors** card.
+
 ## Run the backend
 
 ```bash

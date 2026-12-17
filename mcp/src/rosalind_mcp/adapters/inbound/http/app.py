@@ -6,6 +6,9 @@ import uuid
 from functools import lru_cache
 from typing import Any
 
+from mcp.server.auth.routes import create_protected_resource_routes
+from pydantic import AnyHttpUrl
+from rosalind_contracts import SCOPE_EMAIL_READ, SCOPE_EMAIL_SEARCH
 from rosalind_identity import VerifiedToken
 from rosalind_identity.adapters.outbound.control_postgres import (
     ControlAccountRepository,
@@ -96,6 +99,22 @@ def create_app(
     connector = service or _LazyService(get_service)
     server = build_mcp_server(current, connector)
     app = server.streamable_http_app()
+
+    if current.auth_enabled:
+        metadata_routes = create_protected_resource_routes(
+            resource_url=AnyHttpUrl(current.public_url),
+            authorization_servers=[AnyHttpUrl(current.keycloak_issuer)],
+            scopes_supported=[SCOPE_EMAIL_SEARCH, SCOPE_EMAIL_READ],
+        )
+        metadata_paths = {
+            route.path for route in metadata_routes if isinstance(route, Route)
+        }
+        app.router.routes[:] = [
+            route
+            for route in app.router.routes
+            if getattr(route, "path", None) not in metadata_paths
+        ]
+        app.router.routes.extend(metadata_routes)
 
     async def health(_: Request) -> JSONResponse:
         return JSONResponse({"status": "ok"})
