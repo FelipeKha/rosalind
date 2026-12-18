@@ -63,7 +63,7 @@ BACKEND_IMAGE = "rosalind-e2e"
 
 SELF_EMAIL = "felipe@example.test"
 
-KEYCLOAK_IMAGE = "quay.io/keycloak/keycloak:26.7.4"
+KEYCLOAK_IMAGE = "quay.io/keycloak/keycloak:26.8.3"
 KEYCLOAK_ADMIN_USER = "admin"
 KEYCLOAK_ADMIN_PASSWORD = "admin"  # nosec B105 - test-only bootstrap credential
 KEYCLOAK_REALM = "rosalind"
@@ -393,7 +393,7 @@ def keycloak_stack(network: Network) -> Iterator[KeycloakStack]:
     try:
         container = (
             DockerContainer(KEYCLOAK_IMAGE)
-            .with_command("start-dev --import-realm")
+            .with_command("start-dev --import-realm --features=cimd,resource-indicators")
             .with_env("KC_BOOTSTRAP_ADMIN_USERNAME", KEYCLOAK_ADMIN_USER)
             .with_env("KC_BOOTSTRAP_ADMIN_PASSWORD", KEYCLOAK_ADMIN_PASSWORD)
             .with_env("KC_HEALTH_ENABLED", "true")

@@ -23,6 +23,7 @@ from rosalind_mcp.adapters.outbound.keycloak.verifier import McpTokenVerifier
 from rosalind_mcp.application.ports import (
     ConnectorGateway,
     RetrievalForbidden,
+    RetrievalUnauthorized,
     RetrievalUnavailable,
     SearchInput,
 )
@@ -106,6 +107,8 @@ def build_mcp_server(config: Settings, service: ConnectorGateway) -> MCPServer:
             raise ToolError(f"insufficient_scope: {exc.scope}") from exc
         except ConnectorDenied as exc:
             raise ToolError("connector grant is not active") from exc
+        except RetrievalUnauthorized as exc:
+            raise ToolError("retrieval authentication failed") from exc
         except RetrievalForbidden as exc:
             raise ToolError("retrieval rejected the request") from exc
         except RetrievalUnavailable as exc:
@@ -131,6 +134,8 @@ def build_mcp_server(config: Settings, service: ConnectorGateway) -> MCPServer:
             raise ToolError(f"insufficient_scope: {exc.scope}") from exc
         except ConnectorDenied as exc:
             raise ToolError("connector grant is not active") from exc
+        except RetrievalUnauthorized as exc:
+            raise ToolError("retrieval authentication failed") from exc
         except RetrievalForbidden as exc:
             raise ToolError("retrieval rejected the request") from exc
         except RetrievalUnavailable as exc:

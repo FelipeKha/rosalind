@@ -102,6 +102,22 @@ def test_missing_subject_is_rejected(
     assert _verifier(public).verify(token) is None
 
 
+def test_missing_audience_is_rejected(
+    keypair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey],
+) -> None:
+    private, public = keypair
+    token = jwt.encode(
+        {
+            "iss": ISSUER,
+            "sub": "user-123",
+            "exp": int(time.time()) + 60,
+        },
+        private,
+        algorithm="RS256",
+    )
+    assert _verifier(public).verify(token) is None
+
+
 def test_bad_signature_is_rejected(
     keypair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey],
 ) -> None:

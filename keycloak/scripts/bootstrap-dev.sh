@@ -323,6 +323,30 @@ cimd_restrict_same_domain="${ROSALIND_CIMD_RESTRICT_SAME_DOMAIN:-false}"
 ensure_client_scope "email:search" "Search email metadata and snippets" true
 ensure_client_scope "email:read" "Read the content of an identified email" true
 ensure_client_scope "retrieval:internal" "Call the internal retrieval API as a workload" false
+
+retrieval_client_json=$(kcadm get clients -r rosalind -q clientId=rosalind-retrieval --fields id 2>/dev/null || true)
+if [[ "$retrieval_client_json" != *'"id"'* ]]; then
+	kcadm create clients -r rosalind \
+		-s clientId=rosalind-retrieval \
+		-s "name=Rosalind Retrieval API" \
+		-s enabled=true \
+		-s publicClient=false \
+		-s bearerOnly=true \
+		-s standardFlowEnabled=false \
+		-s directAccessGrantsEnabled=false \
+		-s serviceAccountsEnabled=false >/dev/null
+else
+	retrieval_client_id=$(printf '%s' "$retrieval_client_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+	kcadm update "clients/$retrieval_client_id" -r rosalind \
+		-s "name=Rosalind Retrieval API" \
+		-s enabled=true \
+		-s publicClient=false \
+		-s bearerOnly=true \
+		-s standardFlowEnabled=false \
+		-s directAccessGrantsEnabled=false \
+		-s serviceAccountsEnabled=false >/dev/null
+fi
+
 ensure_audience_client_scope "rosalind-mcp-audience" "Adds the Rosalind MCP resource audience" "$mcp_resource_url" custom
 ensure_audience_client_scope "rosalind-retrieval-audience" "Adds the internal retrieval audience" "rosalind-retrieval"
 
@@ -624,6 +648,43 @@ if [[ -f .env ]]; then
 		"ROSALIND_MCP_WORKLOAD_CLIENT_SECRET=$mcp_secret" \
 		"ROSALIND_MCP_INTERNAL_PRIVATE_KEY_PATH=$key_dir/internal_context_private.pem" \
 		"ROSALIND_RET_INTERNAL_PUBLIC_KEY_PATH=$key_dir/internal_context_public.pem"
+fi
+
+if ! workload_token_response=$(curl -fsS -X POST \
+	"${keycloak_http}/realms/rosalind/protocol/openid-connect/token" \
+	-d grant_type=client_credentials \
+	-d client_id=rosalind-mcp-workload \
+	--data-urlencode "client_secret=$mcp_secret" \
+	-d scope=retrieval:internal); then
+	echo "MCP workload token request failed" >&2
+	exit 1
+fi
+if ! printf '%s' "$workload_token_response" | python3 -c '
+import base64
+import json
+import sys
+
+payload = json.load(sys.stdin)
+token = payload.get("access_token", "")
+if not isinstance(token, str) or not token:
+    raise SystemExit("token response did not include an access token")
+part = token.split(".")[1]
+part += "=" * (-len(part) % 4)
+claims = json.loads(base64.urlsafe_b64decode(part))
+aud = claims.get("aud") or []
+if isinstance(aud, str):
+    aud = [aud]
+scopes = str(claims.get("scope") or "").split()
+if "rosalind-retrieval" not in aud or "retrieval:internal" not in scopes:
+    print(
+        "rosalind-mcp-workload token is missing aud=rosalind-retrieval or "
+        f"scope=retrieval:internal (aud={aud}, scope={scopes})",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+'; then
+	echo "MCP workload token verification failed: check the rosalind-retrieval client and rosalind-retrieval-audience mapper" >&2
+	exit 1
 fi
 
 echo "MCP workload secret and internal-context key written to mcp/.env, retrieval/.env and .env"

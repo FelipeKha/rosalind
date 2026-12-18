@@ -18,6 +18,7 @@ __all__ = [
     "InternalRetrievalClient",
     "RetrievalError",
     "RetrievalForbidden",
+    "RetrievalUnauthorized",
     "RetrievalUnavailable",
     "SearchInput",
     "TokenVerifier",
@@ -40,8 +41,12 @@ class RetrievalError(Exception):
     """Base class for internal retrieval call failures."""
 
 
+class RetrievalUnauthorized(RetrievalError):
+    """The internal API could not authenticate the workload request."""
+
+
 class RetrievalForbidden(RetrievalError):
-    """The internal API rejected the credentials or scope."""
+    """The internal API rejected the request due to authorization."""
 
 
 class RetrievalUnavailable(RetrievalError):

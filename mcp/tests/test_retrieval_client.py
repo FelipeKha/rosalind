@@ -13,6 +13,7 @@ from rosalind_mcp.adapters.outbound.retrieval.http import (
 )
 from rosalind_mcp.application.ports import (
     RetrievalForbidden,
+    RetrievalUnauthorized,
     RetrievalUnavailable,
     SearchInput,
 )
@@ -85,6 +86,12 @@ def test_search_sends_internal_headers_and_whitelists_filters() -> None:
     body = captured["body"]
     assert isinstance(body, dict)
     assert body["filters"] == {"sender": ["a@example.test"]}
+
+
+def test_unauthorized_is_raised() -> None:
+    client = _client(lambda request: httpx.Response(401))
+    with pytest.raises(RetrievalUnauthorized):
+        client.search(_context(), SearchInput(query="x"), request_id=uuid.uuid4())
 
 
 def test_forbidden_is_raised() -> None:

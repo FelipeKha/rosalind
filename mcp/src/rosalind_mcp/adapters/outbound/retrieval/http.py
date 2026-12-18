@@ -14,6 +14,7 @@ from rosalind_contracts import INTERNAL_CONTEXT_HEADER
 from rosalind_mcp.application.ports import (
     AssertionSigner,
     RetrievalForbidden,
+    RetrievalUnauthorized,
     RetrievalUnavailable,
     SearchInput,
     WorkloadTokenProvider,
@@ -118,7 +119,11 @@ class HttpInternalRetrievalClient:
         except httpx.HTTPError as exc:
             raise RetrievalUnavailable("retrieval service is unreachable") from exc
 
-        if response.status_code in (401, 403):
+        if response.status_code == 401:
+            raise RetrievalUnauthorized(
+                "retrieval could not authenticate the workload request"
+            )
+        if response.status_code == 403:
             raise RetrievalForbidden("retrieval rejected the internal request")
         if response.status_code >= 400 and response.status_code != 404:
             raise RetrievalUnavailable(
