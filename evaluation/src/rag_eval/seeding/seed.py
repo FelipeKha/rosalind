@@ -1,0 +1,100 @@
+"""Idempotent import of matched original messages into a Stalwart mailbox."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from rag_eval.corpus.match import read_mapping, write_mapping
+from rag_eval.io import stable_id
+from rag_eval.seeding.jmap import JmapClient, JmapError
+
+
+@dataclass(frozen=True, slots=True)
+class SeedResult:
+    imported: int
+    existing: int
+    would_import: int
+    skipped: int
+    failed: int
+
+
+def seed_keyword(document_id: str) -> str:
+    return stable_id("rosalind-seed-", document_id)
+
+
+def _safe_source(raw_corpus: Path, raw_path: str) -> Path:
+    root = raw_corpus.resolve()
+    candidate = (raw_corpus / raw_path).resolve()
+    if not candidate.is_relative_to(root):
+        raise ValueError("mapped source path escapes the raw corpus root")
+    return candidate
+
+
+def seed_stalwart(
+    mapping_path: Path,
+    raw_corpus: Path,
+    client: JmapClient,
+    *,
+    source_user: str,
+    dry_run: bool = False,
+    batch_size: int = 100,
+    delay_seconds: float = 0.0,
+) -> SeedResult:
+    rows = read_mapping(mapping_path)
+    mailbox_id = client.mailbox_id()
+    counts = {
+        "imported": 0,
+        "existing": 0,
+        "would_import": 0,
+        "skipped": 0,
+        "failed": 0,
+    }
+    processed = 0
+
+    for row in rows:
+        if row.get("user") != source_user:
+            continue
+        if row.get("match_status") != "matched":
+            continue
+        if row.get("stalwart_email_id"):
+            counts["skipped"] += 1
+            continue
+
+        keyword = seed_keyword(row["document_id"])
+        try:
+            existing = client.find_by_keyword(mailbox_id, keyword)
+            if existing:
+                counts["existing"] += 1
+                if not dry_run:
+                    row["stalwart_email_id"] = existing
+                    row["seed_status"] = "existing"
+                    row["seed_error"] = ""
+            elif dry_run:
+                counts["would_import"] += 1
+                row["seed_status"] = "would_import"
+            else:
+                source = _safe_source(raw_corpus, row["raw_path"])
+                email_id = client.import_message(
+                    mailbox_id, keyword, source.read_bytes()
+                )
+                counts["imported"] += 1
+                row["stalwart_email_id"] = email_id
+                row["seed_status"] = "imported"
+                row["seed_error"] = ""
+        except (OSError, ValueError, JmapError) as exc:
+            counts["failed"] += 1
+            row["seed_status"] = "failed"
+            row["seed_error"] = f"{type(exc).__name__}: {exc}"[:300]
+
+        processed += 1
+        if not dry_run and batch_size > 0 and processed % batch_size == 0:
+            write_mapping(mapping_path, rows)
+        if delay_seconds > 0 and not dry_run and row.get("seed_status") == "imported":
+            time.sleep(delay_seconds)
+
+    if not dry_run:
+        write_mapping(mapping_path, rows)
+
+    return SeedResult(**counts)
