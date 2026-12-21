@@ -1,0 +1,41 @@
+# First smoke run: one isolated account, one target email, one query.
+# Secrets are read only from the environment variables named below.
+
+[runtime]
+mode = "local"
+repo_root = "/Users/felipekharaba/Code/rosalind"
+launch_recipe = "up"
+timeout_seconds = 600
+poll_seconds = 2
+keycloak_issuer = "https://auth.rosalind.test/realms/rosalind"
+
+[control_plane]
+base_url = "https://api.rosalind.test"
+timeout_seconds = 30
+
+[jmap]
+session_url = "https://jmap.rosalind.test/.well-known/jmap"
+mailbox = "INBOX"
+
+[mcp]
+url = "https://mcp.rosalind.test/mcp"
+timeout_seconds = 120
+
+[[accounts]]
+name = "phanis-s"
+enron_user = "phanis-s"
+control_token_env = "ROSALIND_EVAL_PHANIS_CONTROL_TOKEN"
+jmap_token_env = "ROSALIND_EVAL_PHANIS_JMAP_TOKEN"
+mcp_token_env = "ROSALIND_EVAL_PHANIS_MCP_TOKEN"
+diagnostic_database_url_env = "ROSALIND_EVAL_PHANIS_DIAGNOSTIC_URL"
+# Replace after the account's data environment/source account exists.
+# The ingestion diagnostic uses it to look up this mailbox's resource IDs.
+source_account_id = "00000000-0000-0000-0000-000000000000"
+
+[plans.smoke]
+id = "smoke-phanis-s-1"
+split = "dev"
+account = "phanis-s"
+# Target: phanis-s/sent_items/4. (document d_dad9ee062883915cdf9d)
+query_ids = ["q_f10842aafcff86fa8362"]
+emails = 1
