@@ -1,20 +1,39 @@
-[stalwart]
-session_url = "https://stalwart-test.example/.well-known/jmap"
-mailbox = "enronqa-phanis-s"
-username = "eval-phanis-s@stalwart-test.example"
-password_env = "STALWART_EVAL_PASSWORD"
+# Rosalind evaluation configuration. Secrets are environment references only.
 
-[mcp]
-url = "https://mcp.rosalind.test/mcp"
-token_env = "ROSALIND_EVAL_MCP_TOKEN"
-timeout_seconds = 120
+[runtime]
+mode = "managed"  # "local" may invoke the existing `just up` recipe
+repo_root = "/path/to/rosalind"
+launch_recipe = "up"
+timeout_seconds = 600
+poll_seconds = 2
+keycloak_issuer = "https://auth.rosalind.test/realms/rosalind"
 
 [control_plane]
 base_url = "https://api.rosalind.test"
-# Token for the same isolated test account used by MCP.
-token_env = "ROSALIND_EVAL_CONTROL_TOKEN"
+timeout_seconds = 30
 
-[diagnostic]
-# Dedicated read-only role for this account's isolated data-environment database.
-database_url_env = "ROSALIND_EVAL_DIAGNOSTIC_READONLY_DATABASE_URL"
+[jmap]
+session_url = "https://jmap.rosalind.test/.well-known/jmap"
+mailbox = "INBOX"
+
+[mcp]
+url = "https://mcp.rosalind.test/mcp"
+timeout_seconds = 120
+
+# One entry per isolated evaluation account.
+[[accounts]]
+name = "phanis-s"
+enron_user = "phanis-s"
+control_token_env = "ROSALIND_EVAL_PHANIS_CONTROL_TOKEN"
+jmap_token_env = "ROSALIND_EVAL_PHANIS_JMAP_TOKEN"
+mcp_token_env = "ROSALIND_EVAL_PHANIS_MCP_TOKEN"
+diagnostic_database_url_env = "ROSALIND_EVAL_PHANIS_DIAGNOSTIC_URL"
 source_account_id = "00000000-0000-0000-0000-000000000000"
+
+# Named plans are selected with `rag-eval evaluate --plan smoke`.
+[plans.smoke]
+id = "smoke-phanis-s-1"
+split = "dev"
+account = "phanis-s"
+query_ids = ["q_replace_with_explicit_query_id"]
+emails = 1

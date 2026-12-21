@@ -44,6 +44,7 @@ def seed_stalwart(
     client: JmapClient,
     *,
     source_user: str,
+    document_ids: set[str] | None = None,
     dry_run: bool = False,
     batch_size: int = 100,
     delay_seconds: float = 0.0,
@@ -66,6 +67,8 @@ def seed_stalwart(
         if mapping.get("match_status") != "matched":
             continue
         document_id = mapping["document_id"]
+        if document_ids is not None and document_id not in document_ids:
+            continue
         row = identifiers.setdefault(document_id, empty_identifier(document_id))
         if row.get("stalwart_email_id"):
             counts["skipped"] += 1

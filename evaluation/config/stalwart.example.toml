@@ -1,9 +1,0 @@
-[stalwart]
-# Dedicated test instance only. Outbound delivery must be disabled.
-session_url = "https://stalwart-test.example/.well-known/jmap"
-mailbox = "enronqa-phanis-s"
-username = "eval-phanis-s@stalwart-test.example"
-password_env = "STALWART_EVAL_PASSWORD"
-# Alternative to username/password:
-# token_env = "STALWART_EVAL_TOKEN"
-# account_id = "override-the-session-mail-account"

@@ -1,5 +1,0 @@
-[mcp]
-url = "https://mcp.rosalind.test/mcp"
-# Token for the isolated test account containing the selected EnronQA mailbox.
-token_env = "ROSALIND_EVAL_MCP_TOKEN"
-timeout_seconds = 120

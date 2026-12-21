@@ -7,6 +7,7 @@ from rag_eval.control_plane import (
     ControlPlaneClient,
     ControlPlaneError,
     ControlPlaneSettings,
+    provision_mail,
     trigger_ingestion,
 )
 
@@ -55,6 +56,26 @@ def test_triggers_existing_ingestion_and_sync_endpoints() -> None:
         ("POST", "/api/sync/start"),
         ("POST", "/api/sync/now"),
         ("GET", "/api/sync/status"),
+    ]
+
+
+def test_provisions_mail_through_existing_onboarding_api() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/api/mail/onboarding/ensure":
+            return httpx.Response(200, json={"status": "provisioning"})
+        if request.url.path == "/api/mail/onboarding/status":
+            return httpx.Response(200, json={"status": "ready", "ready": True})
+        raise AssertionError(request.url.path)
+
+    with _client(httpx.MockTransport(handler)) as client:
+        status = provision_mail(client, poll_seconds=0)
+    assert status["ready"] is True
+    assert calls == [
+        "/api/mail/onboarding/ensure",
+        "/api/mail/onboarding/status",
     ]
 
 

@@ -19,30 +19,38 @@ uv sync
 
 ## One-command evaluation
 
-Copy `config/evaluate.example.toml` and configure one isolated account. Set the
-environment variables named by `password_env`, `token_env`, and
-`database_url_env`.
+Copy `config/evaluate.example.toml` to `config/evaluate.toml`. One file
+contains shared endpoints, isolated account definitions, and named plans.
+Credentials stay in the environment variables named by each account. Replace
+the smoke plan's query ID with a real query for that mailbox, then run:
 
 ```bash
 uv run rag-eval evaluate \
   --config config/evaluate.toml \
+  --plan smoke \
   --dataset datasets/prepared/enronqa \
   --enronqa-input datasets/raw/enronqa \
   --raw-corpus /private/path/to/enron/maildir \
-  --source-user phanis-s \
-  --split dev \
-  --run-dir runs/dev-phanis-s-hybrid
+  --run-dir runs/smoke-phanis-s-1
 ```
 
 The command:
 
-1. Prepares the local dataset if it is missing.
-2. Matches EnronQA records to original RFC 5322 files if no mapping exists.
-3. Imports missing messages into Stalwart through JMAP.
-4. Calls the existing control-plane ingestion and sync endpoints.
-5. Polls a read-only diagnostic query until every seeded message is ready.
-6. Runs MCP search for the selected mailbox and split.
-7. Scores the saved run and writes the report.
+1. Resolves the pinned plan to exactly one query and one known target email.
+2. Checks shared services. In explicit `runtime.mode = "local"`, it may invoke
+   the repository's existing `just up` recipe and wait for readiness.
+3. Provisions or confirms the account's isolated mail environment through the
+   existing control-plane API.
+4. Imports the one selected message through the shared JMAP gateway.
+5. Calls the existing control-plane ingestion and sync endpoints.
+6. Polls a read-only diagnostic query until the seeded message is ready.
+7. Runs only the selected query through MCP.
+8. Scores and writes the report plus a private progress/audit event log.
+
+Progress is printed as stages run. Structured events are written to
+`<run-dir>/events.jsonl`; use `--quiet` for failures/final output only and
+`--verbose` for additional details. Tokens, database URLs, query text, and
+message content are never written to the event log.
 
 It stops before retrieval when seeding fails, ingestion preparation fails, a
 message has a terminal ingestion state, or the readiness timeout expires. A
@@ -85,7 +93,7 @@ uv run rag-eval seed \
   --mapping datasets/prepared/enronqa/source-mapping.csv \
   --state datasets/prepared/enronqa/identifiers.csv \
   --raw-corpus /private/path/to/enron/maildir \
-  --source-user phanis-s \
+  --account phanis-s \
   --config config/evaluate.toml \
   --dry-run
 ```
@@ -109,7 +117,7 @@ uv run rag-eval run \
   --config config/evaluate.toml \
   --queries datasets/prepared/enronqa/queries.jsonl \
   --state datasets/prepared/enronqa/identifiers.csv \
-  --mailbox phanis-s \
+  --account phanis-s \
   --split dev \
   --run-dir runs/dev-phanis-s-hybrid
 

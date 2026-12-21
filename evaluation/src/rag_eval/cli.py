@@ -6,14 +6,24 @@ import argparse
 import asyncio
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 
-from rag_eval.config import load_toml, secret
+import httpx
+
+from rag_eval.config import (
+    AccountSettings,
+    EvaluationSettings,
+    account_for_user,
+    load_settings,
+    required_env,
+)
 from rag_eval.control_plane import (
     ControlPlaneClient,
     ControlPlaneError,
     ControlPlaneSettings,
+    provision_mail,
 )
 from rag_eval.corpus.match import match_sources
 from rag_eval.corpus.prepare import prepare_enronqa
@@ -23,14 +33,21 @@ from rag_eval.diagnostics import (
     DiagnosticError,
     DiagnosticSettings,
 )
+from rag_eval.events import EventLogger
+from rag_eval.io import write_json
 from rag_eval.mcp.client import McpSettings, open_connection
 from rag_eval.orchestrate import (
     IngestionError,
     PipelineSettings,
     execute_pipeline,
 )
+from rag_eval.plan import resolve_plan
 from rag_eval.runs.execute import RunResult, RunSettings, execute_run
 from rag_eval.runs.score import score_run
+from rag_eval.runtime import (
+    RuntimeUnavailable,
+    ensure_shared_services,
+)
 from rag_eval.seeding.jmap import JmapClient, JmapError, JmapSettings
 from rag_eval.seeding.seed import SeedResult, seed_stalwart
 
@@ -47,51 +64,69 @@ def _revision() -> str | None:
         return None
 
 
-def _stalwart_settings(section: dict[str, Any]) -> JmapSettings:
+def _jmap_settings(
+    settings: EvaluationSettings, account: AccountSettings
+) -> JmapSettings:
     return JmapSettings(
-        session_url=str(section["session_url"]),
-        mailbox=str(section["mailbox"]),
-        username=section.get("username"),
-        password=secret(section, "password_env"),
-        bearer_token=secret(section, "token_env"),
-        account_id=section.get("account_id"),
+        session_url=settings.jmap_session_url,
+        mailbox=settings.jmap_mailbox,
+        bearer_token=required_env(account.jmap_token_env),
     )
 
 
-def _mcp_settings(section: dict[str, Any]) -> McpSettings:
-    token = secret(section, "token_env")
-    if not token:
-        raise ValueError("configure mcp.token_env with an environment variable")
+def _mcp_settings(
+    settings: EvaluationSettings, account: AccountSettings
+) -> McpSettings:
     return McpSettings(
-        url=str(section["url"]),
-        bearer_token=token,
-        timeout=float(section.get("timeout_seconds", 120)),
+        url=settings.mcp_url,
+        bearer_token=required_env(account.mcp_token_env),
+        timeout=settings.mcp_timeout,
     )
 
 
-def _control_plane_settings(section: dict[str, Any]) -> ControlPlaneSettings:
-    token = secret(section, "token_env")
-    if not token:
-        raise ValueError(
-            "configure control_plane.token_env with an environment variable"
-        )
+def _control_plane_settings(
+    settings: EvaluationSettings, account: AccountSettings
+) -> ControlPlaneSettings:
     return ControlPlaneSettings(
-        base_url=str(section["base_url"]),
-        bearer_token=token,
-        timeout=float(section.get("timeout_seconds", 30)),
+        base_url=settings.control_plane_base_url,
+        bearer_token=required_env(account.control_token_env),
+        timeout=settings.control_plane_timeout,
     )
 
 
-def _diagnostic_settings(section: dict[str, Any]) -> DiagnosticSettings:
-    database_url = secret(section, "database_url_env")
-    if not database_url:
-        raise ValueError(
-            "configure diagnostic.database_url_env with a read-only database URL"
-        )
+def _diagnostic_settings(
+    settings: EvaluationSettings, account: AccountSettings
+) -> DiagnosticSettings:
     return DiagnosticSettings(
-        database_url=database_url,
-        source_account_id=str(section["source_account_id"]),
+        database_url=required_env(account.diagnostic_database_url_env),
+        source_account_id=account.source_account_id,
     )
+
+
+def _keycloak_probe(issuer: str) -> Any:
+    def probe() -> object:
+        response = httpx.get(
+            issuer.rstrip("/") + "/.well-known/openid-configuration",
+            timeout=5.0,
+        )
+        response.raise_for_status()
+        return response.json()
+
+    return probe
+
+
+def _mcp_probe(settings: McpSettings) -> Any:
+    def probe() -> object:
+        async def check() -> None:
+            async with open_connection(settings) as connection:
+                tools = {tool["name"] for tool in await connection.list_tools()}
+                if "search_emails" not in tools:
+                    raise RuntimeError("MCP search_emails tool is unavailable")
+
+        asyncio.run(check())
+        return True
+
+    return probe
 
 
 def _command_prepare(args: argparse.Namespace) -> int:
@@ -126,16 +161,24 @@ def _command_attach_resources(args: argparse.Namespace) -> int:
     return 0
 
 
+def _configured_account(settings: EvaluationSettings, name: str) -> AccountSettings:
+    try:
+        return settings.accounts[name]
+    except KeyError as exc:
+        raise ValueError(f"unknown account {name!r}") from exc
+
+
 def _command_seed(args: argparse.Namespace) -> int:
-    config = load_toml(Path(args.config))
-    settings = _stalwart_settings(config["stalwart"])
-    with JmapClient(settings) as client:
+    settings = load_settings(Path(args.config))
+    account = _configured_account(settings, args.account)
+    jmap = _jmap_settings(settings, account)
+    with JmapClient(jmap) as client:
         result = seed_stalwart(
             Path(args.mapping),
             Path(args.state),
             Path(args.raw_corpus),
             client,
-            source_user=args.source_user,
+            source_user=account.enron_user,
             dry_run=args.dry_run,
             batch_size=args.batch_size,
             delay_seconds=args.delay_seconds,
@@ -149,8 +192,8 @@ def _command_seed(args: argparse.Namespace) -> int:
 
 
 async def _execute(args: argparse.Namespace) -> None:
-    config = load_toml(Path(args.config))
-    settings = _mcp_settings(config["mcp"])
+    settings = load_settings(Path(args.config))
+    account = _configured_account(settings, args.account)
     run_settings = RunSettings(
         mode=args.mode,
         limit=args.limit,
@@ -158,7 +201,7 @@ async def _execute(args: argparse.Namespace) -> None:
         max_pages=args.max_pages,
         tag=args.tag,
     )
-    async with open_connection(settings) as connection:
+    async with open_connection(_mcp_settings(settings, account)) as connection:
         result = await execute_run(
             connection,
             queries_path=Path(args.queries),
@@ -166,7 +209,7 @@ async def _execute(args: argparse.Namespace) -> None:
             run_dir=Path(args.run_dir),
             settings=run_settings,
             split=args.split,
-            mailbox=args.mailbox,
+            mailbox=account.enron_user,
             max_queries=args.max_queries,
             metadata={
                 "application_revision": args.revision or _revision(),
@@ -223,6 +266,7 @@ def _run_benchmark(
     run_settings: RunSettings,
     split: str,
     mailbox: str,
+    query_ids: set[str] | None,
     revision: str | None,
     dataset_manifest: Path,
 ) -> RunResult:
@@ -236,9 +280,11 @@ def _run_benchmark(
                 settings=run_settings,
                 split=split,
                 mailbox=mailbox,
+                query_ids=query_ids,
                 metadata={
                     "application_revision": revision or _revision(),
                     "dataset_manifest": str(dataset_manifest),
+                    "event_log": "events.jsonl",
                 },
             )
 
@@ -246,13 +292,25 @@ def _run_benchmark(
 
 
 def _command_evaluate(args: argparse.Namespace) -> int:
-    config = load_toml(Path(args.config))
+    settings = load_settings(Path(args.config))
+    try:
+        planned = settings.plans[args.plan]
+    except KeyError as exc:
+        raise ValueError(f"unknown plan {args.plan!r}") from exc
+    account = account_for_user(settings, planned.account)
     dataset = Path(args.dataset)
-    splits = tuple(args.splits.split(","))
+    run_dir = Path(args.run_dir)
+    logger = EventLogger(
+        run_dir / "events.jsonl",
+        run_id=uuid.uuid4().hex,
+        plan_id=planned.id,
+        quiet=args.quiet,
+        verbose=args.verbose,
+    )
     _ensure_prepared(
         dataset,
         Path(args.enronqa_input) if args.enronqa_input else None,
-        splits,
+        tuple(args.splits.split(",")),
     )
     mapping = dataset / "source-mapping.csv"
     if not mapping.is_file():
@@ -260,7 +318,32 @@ def _command_evaluate(args: argparse.Namespace) -> int:
     state = dataset / "identifiers.csv"
     queries = dataset / "queries.jsonl"
     qrels = dataset / "qrels.tsv"
-    run_dir = Path(args.run_dir)
+
+    try:
+        resolved = resolve_plan(planned, dataset_dir=dataset)
+    except Exception as exc:
+        logger.emit(
+            "plan.resolve",
+            "failed",
+            outcome="failed",
+            level="error",
+            message=f"plan validation failed: {type(exc).__name__}",
+        )
+        raise
+    write_json(run_dir / "resolved-plan.json", resolved.as_json())
+    source_user = resolved.account
+    selected_document_ids = frozenset({resolved.target_document_id})
+    selected_query_ids = frozenset(resolved.query_ids)
+    logger.emit(
+        "plan.resolve",
+        "succeeded",
+        message=(
+            f"resolved {resolved.id}: one account, one target email, "
+            f"{len(resolved.query_ids)} query(ies)"
+        ),
+        details={"emails": resolved.emails, "queries": len(resolved.query_ids)},
+    )
+
     run_settings = RunSettings(
         mode=args.mode,
         limit=args.limit,
@@ -268,19 +351,28 @@ def _command_evaluate(args: argparse.Namespace) -> int:
         max_pages=args.max_pages,
         tag=args.tag,
     )
-    stalwart = _stalwart_settings(config["stalwart"])
-    mcp_settings = _mcp_settings(config["mcp"])
-    diagnostic = DiagnosticClient(_diagnostic_settings(config["diagnostic"]))
-    control_settings = _control_plane_settings(config["control_plane"])
+    jmap = _jmap_settings(settings, account)
+    mcp_settings = _mcp_settings(settings, account)
+    diagnostic_settings = _diagnostic_settings(settings, account)
+    diagnostic = DiagnosticClient(diagnostic_settings)
+    control_settings = _control_plane_settings(settings, account)
+    for value in (
+        jmap.bearer_token,
+        mcp_settings.bearer_token,
+        control_settings.bearer_token,
+        diagnostic_settings.database_url,
+    ):
+        logger.register_secret(value)
 
     def seed() -> SeedResult:
-        with JmapClient(stalwart) as client:
+        with JmapClient(jmap) as client:
             return seed_stalwart(
                 mapping,
                 state,
                 Path(args.raw_corpus),
                 client,
-                source_user=args.source_user,
+                source_user=source_user,
+                document_ids=set(selected_document_ids),
                 batch_size=args.batch_size,
                 delay_seconds=args.delay_seconds,
             )
@@ -292,13 +384,49 @@ def _command_evaluate(args: argparse.Namespace) -> int:
             state=state,
             run_dir=run_dir,
             run_settings=run_settings,
-            split=args.split,
-            mailbox=args.source_user,
+            split=resolved.split,
+            mailbox=source_user,
+            query_ids=set(selected_query_ids),
             revision=args.revision,
             dataset_manifest=dataset / "manifest.json",
         )
 
     with ControlPlaneClient(control_settings) as control_plane:
+        probes: list[tuple[str, Any]] = [
+            ("control-plane", control_plane.health),
+            ("mcp", _mcp_probe(mcp_settings)),
+        ]
+        issuer = settings.runtime.keycloak_issuer
+        if issuer:
+            probes.append(("keycloak", _keycloak_probe(str(issuer))))
+        ensure_shared_services(settings.runtime, probes, logger=logger)
+
+        logger.emit(
+            "account.provision",
+            "started",
+            message="ensuring isolated mail environment",
+        )
+        try:
+            provision_mail(
+                control_plane,
+                timeout_seconds=args.mail_timeout,
+                poll_seconds=min(args.poll_seconds, 2.0),
+            )
+        except Exception as exc:
+            logger.emit(
+                "account.provision",
+                "failed",
+                outcome="failed",
+                level="error",
+                message=f"mail provisioning failed: {type(exc).__name__}",
+            )
+            raise
+        logger.emit(
+            "account.provision",
+            "succeeded",
+            message="mail environment ready",
+        )
+
         result = execute_pipeline(
             mapping_path=mapping,
             state_path=state,
@@ -306,8 +434,10 @@ def _command_evaluate(args: argparse.Namespace) -> int:
             qrels_path=qrels,
             run_dir=run_dir,
             settings=PipelineSettings(
-                source_user=args.source_user,
-                split=args.split,
+                source_user=source_user,
+                split=resolved.split,
+                selected_document_ids=selected_document_ids,
+                selected_query_ids=selected_query_ids,
                 ingestion_timeout_seconds=args.ingestion_timeout,
                 ingestion_prepare_timeout_seconds=args.preparation_timeout,
                 poll_seconds=args.poll_seconds,
@@ -316,7 +446,13 @@ def _command_evaluate(args: argparse.Namespace) -> int:
             control_plane=control_plane,
             diagnostic=diagnostic,
             benchmark=benchmark,
+            logger=logger,
         )
+    logger.emit(
+        "report.write",
+        "succeeded",
+        message=f"report written to {result.score.report_path}",
+    )
     print(
         f"status {result.status}; evaluated {result.score.evaluated} queries; "
         f"report: {result.score.report_path}"
@@ -359,7 +495,7 @@ def _parser() -> argparse.ArgumentParser:
     seed.add_argument("--mapping", required=True, type=Path)
     seed.add_argument("--state", required=True, type=Path)
     seed.add_argument("--raw-corpus", required=True, type=Path)
-    seed.add_argument("--source-user", required=True)
+    seed.add_argument("--account", required=True)
     seed.add_argument("--config", required=True, type=Path)
     seed.add_argument("--dry-run", action="store_true")
     seed.add_argument("--batch-size", type=int, default=100)
@@ -370,6 +506,7 @@ def _parser() -> argparse.ArgumentParser:
         "run", help="execute queries through the Rosalind MCP endpoint"
     )
     run.add_argument("--config", required=True, type=Path)
+    run.add_argument("--account", required=True)
     run.add_argument("--queries", required=True, type=Path)
     run.add_argument("--state", required=True, type=Path)
     run.add_argument("--run-dir", required=True, type=Path)
@@ -379,7 +516,6 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--max-pages", type=int, default=4)
     run.add_argument("--tag", default="rag-eval")
     run.add_argument("--split")
-    run.add_argument("--mailbox")
     run.add_argument("--max-queries", type=int)
     run.add_argument("--dataset-manifest", type=Path)
     run.add_argument("--revision")
@@ -395,15 +531,14 @@ def _parser() -> argparse.ArgumentParser:
 
     evaluate = subparsers.add_parser(
         "evaluate",
-        help="seed, ingest, run, and score one EnronQA mailbox end to end",
+        help="seed, ingest, run, and score one named EnronQA plan end to end",
     )
     evaluate.add_argument("--config", required=True, type=Path)
+    evaluate.add_argument("--plan", required=True, help="named plan in the config")
     evaluate.add_argument("--dataset", required=True, type=Path)
     evaluate.add_argument("--enronqa-input", type=Path)
     evaluate.add_argument("--splits", default="dev,test")
     evaluate.add_argument("--raw-corpus", required=True, type=Path)
-    evaluate.add_argument("--source-user", required=True)
-    evaluate.add_argument("--split", default="dev")
     evaluate.add_argument("--run-dir", required=True, type=Path)
     evaluate.add_argument("--mode", default="hybrid")
     evaluate.add_argument("--limit", type=int, default=25)
@@ -415,6 +550,9 @@ def _parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--ingestion-timeout", type=float, default=900.0)
     evaluate.add_argument("--preparation-timeout", type=float, default=120.0)
     evaluate.add_argument("--poll-seconds", type=float, default=10.0)
+    evaluate.add_argument("--mail-timeout", type=float, default=600.0)
+    evaluate.add_argument("--quiet", action="store_true")
+    evaluate.add_argument("--verbose", action="store_true")
     evaluate.add_argument("--revision")
     evaluate.set_defaults(handler=_command_evaluate)
     return parser
@@ -433,6 +571,7 @@ def main(argv: list[str] | None = None) -> int:
         DiagnosticError,
         IngestionError,
         JmapError,
+        RuntimeUnavailable,
     ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

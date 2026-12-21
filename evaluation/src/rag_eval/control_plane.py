@@ -76,6 +76,9 @@ class ControlPlaneClient:
             )
         return payload
 
+    def health(self) -> dict[str, Any]:
+        return self._request("GET", "/health")
+
     def start_ingestion(self) -> dict[str, Any]:
         return self._request("POST", "/api/ingestion/start")
 
@@ -91,10 +94,45 @@ class ControlPlaneClient:
     def sync_status(self) -> dict[str, Any]:
         return self._request("GET", "/api/sync/status")
 
+    def ensure_mail(self) -> dict[str, Any]:
+        return self._request("POST", "/api/mail/onboarding/ensure")
+
+    def mail_status(self) -> dict[str, Any]:
+        return self._request("GET", "/api/mail/onboarding/status")
+
 
 _FAILED_WORKFLOW_STATES = frozenset(
     {"failed", "terminated", "canceled", "cancelled", "timed_out"}
 )
+
+
+def provision_mail(
+    client: ControlPlaneClient,
+    *,
+    timeout_seconds: float = 600.0,
+    poll_seconds: float = 2.0,
+) -> dict[str, Any]:
+    """Trigger or observe isolated mail-environment provisioning."""
+
+    client.ensure_mail()
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        status = client.mail_status()
+        state = str(status.get("status", "requested")).lower()
+        if state == "ready":
+            return status
+        if state in ("failed", "deleted", "suspended"):
+            code = status.get("failure_code")
+            suffix = f" ({code})" if code else ""
+            raise ControlPlaneError(
+                f"mail environment ended with status {state}{suffix}"
+            )
+        if time.monotonic() >= deadline:
+            raise ControlPlaneError(
+                f"mail environment did not become ready within "
+                f"{timeout_seconds:g}s (status {state})"
+            )
+        time.sleep(poll_seconds)
 
 
 def trigger_ingestion(
