@@ -2,7 +2,7 @@
 
 **Status:** Proposed  
 **Scope:** Email ingestion, retrieval, and MCP evaluation  
-**Primary objective:** Establish whether Rosalind reliably ingests real Stalwart emails and retrieves the correct email evidence through its MCP interface, without using a generative LLM.
+**Primary objective:** Establish whether Rosalind retrieves the correct email evidence through its MCP interface using EnronQA as the first retrieval benchmark, while validating the real ingestion path by seeding original Enron messages into an isolated Stalwart test mailbox. No generative LLM is used in the evaluation loop.
 
 ---
 
@@ -12,14 +12,15 @@
 
 Build a reproducible evaluation pipeline that can:
 
-1. Import a representative mailbox from Stalwart using Rosalind's normal ingestion path.
-2. Verify that source messages are correctly represented in Rosalind's canonical data model, chunks, metadata, and indexes.
-3. Execute searches through the same `search_emails` and `get_email` MCP tools available to an AI client.
-4. Compare returned results against human-labelled relevance judgements.
-5. Measure retrieval relevance, ranking quality, latency, and reliability.
-6. Compare lexical, semantic, and hybrid retrieval modes where supported.
-7. Test MCP schemas, filters, pagination, authorization, and tenant isolation.
-8. Produce repeatable reports so that retrieval changes can be evaluated against a stable baseline.
+1. Prepare EnronQA into a reproducible email corpus and retrieval-query benchmark.
+2. Build a dataset seeding utility that places matched original Enron messages into an isolated Stalwart test mailbox.
+3. Import those messages through Rosalind's normal ingestion path and verify canonical records, chunks, metadata, and indexes.
+4. Execute the same `search_emails` and `get_email` MCP tools available to an AI client, without invoking a generative model.
+5. Compare returned emails against EnronQA's expected source emails and additional relevance judgements.
+6. Measure retrieval relevance, ranking quality, latency, and reliability.
+7. Compare lexical, semantic, and hybrid retrieval modes where supported.
+8. Test MCP schemas, filters, pagination, authorization, and tenant isolation.
+9. Produce repeatable reports so that retrieval changes can be evaluated against a stable baseline.
 
 ### 1.2 Explicit non-goals for this phase
 
@@ -37,17 +38,23 @@ The evaluation target is the retrieved evidence, not a generated answer. Embeddi
 
 ## 2. Evaluation principles
 
-### 2.1 Test the real ingestion path
+### 2.1 Start retrieval evaluation with EnronQA
 
-Use actual emails stored in Stalwart. Import them through Rosalind's production ingestion pipeline rather than inserting rows or chunks directly into PostgreSQL. Direct database insertion may be useful for isolated unit tests, but it must not be used to construct the main benchmark corpus.
+Use EnronQA as the first retrieval benchmark because it provides mailbox-associated email records and pre-generated question/answer pairs. Prepare its email documents and benchmark annotations separately. Use development queries for iteration and reserve the test split for final measurements. The questions, gold answers, rationales, and other annotations must never be placed in Rosalind's searchable email corpus.
 
-### 2.2 Test the MCP contract end to end
+EnronQA's cleaned `email` text is not a substitute for original RFC 5322/MIME messages. For the ingestion test, obtain the corresponding original messages from the raw Enron corpus, match them using the dataset's mailbox/path metadata where possible, and seed those originals into Stalwart. Record match coverage and do not silently reconstruct missing originals from cleaned text.
+
+### 2.2 Test the real ingestion path
+
+Use actual original email messages stored in Stalwart. Build a repeatable seeding utility that imports the matched raw messages into a dedicated Stalwart test mailbox, then run Rosalind's normal production ingestion/synchronization pipeline. Do not insert rows or chunks directly into PostgreSQL. Direct database insertion may be useful for isolated unit tests, but it must not be used to construct the main benchmark corpus.
+
+### 2.3 Test the MCP contract end to end
 
 The primary functional and retrieval benchmark should invoke Rosalind through the MCP interface. This verifies the client-facing contract, authentication, account resolution, tool schemas, retrieval execution, and response serialization together.
 
 Keep lower-level ingestion and retrieval tests as diagnostic layers. They help identify where a failure occurs, but they do not replace the MCP-level benchmark.
 
-### 2.3 Keep the corpus and benchmark reproducible
+### 2.4 Keep the corpus and benchmark reproducible
 
 Every benchmark run must identify:
 
@@ -58,7 +65,7 @@ Every benchmark run must identify:
 - The Rosalind application revision.
 - Relevant embedding model and index versions, when applicable.
 
-### 2.4 Protect real email data
+### 2.5 Protect real email data
 
 The benchmark corpus contains personal and potentially sensitive information.
 
@@ -77,12 +84,19 @@ The benchmark must preserve enough email content to make retrieval testing meani
 ## 3. Target architecture
 
 ```text
-                  Stalwart
-              (source mailbox)
-                     |
-                     | controlled mailbox snapshot / sync
-                     v
-          Rosalind production ingestion
+      EnronQA + raw Enron corpus
+  (emails, mailbox/path mapping, queries)
+           |                 |
+           |                 +-----------------------> Evaluation annotations
+           v
+    Stalwart seeding utility
+           |
+           v
+      Stalwart test mailbox
+           |
+           | normal sync / ingestion
+           v
+          Rosalind ingestion
                      |
                      v
         Canonical messages and metadata
@@ -118,12 +132,13 @@ The benchmark must preserve enough email content to make retrieval testing meani
              Metrics and reports
 ```
 
-The harness should have two complementary paths:
+The harness should have three complementary paths:
 
-1. **MCP path (primary):** authenticate and call `search_emails` / `get_email` through MCP.
+1. **Dataset preparation and seeding path:** prepare EnronQA documents/queries, match its email records to original Enron messages, and seed those messages into Stalwart through a dedicated importer.
 2. **Ingestion validation path:** compare Stalwart source records against Rosalind's canonical stored records and indexed artefacts using read-only diagnostic access or existing application interfaces.
+3. **MCP path (primary for retrieval evaluation):** authenticate and call `search_emails` / `get_email` through MCP, then compare returned email IDs with the EnronQA source-email labels and supplementary qrels.
 
-Avoid introducing a second, benchmark-only implementation of ingestion or retrieval.
+Avoid introducing a second, benchmark-only implementation of ingestion or retrieval. The seeding utility populates Stalwart; it must not bypass Stalwart or Rosalind's normal ingestion pipeline.
 
 ---
 
@@ -141,6 +156,14 @@ rosalind-evaluation/
 │   ├── local.example.toml
 │   └── benchmark.example.toml
 ├── datasets/
+│   ├── raw/                    # downloaded source data; local/private, not committed
+│   ├── prepared/
+│   │   └── enronqa-v1/
+│   │       ├── manifest.json
+│   │       ├── documents.jsonl
+│   │       ├── development-queries.jsonl
+│   │       ├── test-queries.jsonl
+│   │       └── source-mapping.csv
 │   ├── manifests/
 │   │   └── <snapshot-id>.json
 │   ├── queries/
@@ -152,6 +175,9 @@ rosalind-evaluation/
 ├── src/rosalind_eval/
 │   ├── config.py
 │   ├── corpus/
+│   │   ├── enronqa.py            # download/parse/prepare EnronQA splits
+│   │   ├── match_source.py       # match EnronQA user/path to original messages
+│   │   ├── seed_stalwart.py      # seed original messages into test mailboxes
 │   │   ├── snapshot.py
 │   │   ├── manifest.py
 │   │   └── validate.py
@@ -182,24 +208,95 @@ The layout is a starting point, not a requirement to implement every module imme
 
 ---
 
-## 5. Workstream A — Stalwart corpus and ingestion validation
+## 5. Workstream A — EnronQA preparation, Stalwart seeding, and ingestion validation
 
-### 5.1 Select the test mailbox
+This workstream establishes the initial benchmark corpus and builds the utility required to populate Rosalind's test environment. EnronQA is the starting retrieval benchmark; original Enron messages are the source material seeded into Stalwart. Keep benchmark annotations outside the searchable corpus.
 
-Use a dedicated Stalwart test account or a controlled snapshot of a real mailbox. It should contain enough variety to exercise extraction, threading, filters, chunking, and retrieval.
+### 5.1 Prepare EnronQA
 
-Suggested corpus milestones:
+Build a preparation utility that downloads and inspects the EnronQA dataset (including its development and test splits) and writes a versioned, reproducible local dataset. At minimum it must:
+
+- Record dataset source, revision/version, split names, download timestamp, and checksums in a manifest.
+- Inspect the schema and count rows, unique `(user, path)` pairs, duplicate email records, and question/answer counts per split.
+- Deduplicate email documents across splits so the same source message is not imported multiple times.
+- Preserve the original mailbox identity and path as source metadata.
+- Extract benchmark queries and expected source-email references into separate files. Keep `questions`, `rephrased_questions`, `gold_answers`, rationales, and other annotations out of the searchable documents.
+- Keep development queries separate from held-out test queries. Use development for iteration; do not tune against the test split.
+- Produce a preparation report that records duplicate counts, missing fields, malformed records, and any excluded rows.
+
+EnronQA's `email` field is cleaned text, not necessarily the original RFC 5322/MIME source. Do not treat it as a raw message or silently wrap it in a synthetic EML file for the main ingestion benchmark. Use the raw Enron corpus to locate corresponding original messages.
+
+### 5.2 Match EnronQA records to original Enron messages
+
+Use the EnronQA `user` and `path` values as initial matching keys against the raw Enron archive. Validate the matching logic on a sample before processing the full dataset. Where possible, also compare stable message identifiers and normalized content hashes.
+
+Produce a source mapping with at least:
+
+- EnronQA document ID.
+- EnronQA mailbox/user and original path.
+- Raw source file path.
+- Source SHA-256.
+- Match status and reason if unmatched or ambiguous.
+- Stalwart email ID after seeding.
+- Rosalind resource ID after ingestion.
+
+Report match coverage explicitly. Do not silently substitute cleaned EnronQA text for a missing original message. Unmatched records may remain useful as benchmark metadata, but they cannot be used to claim that the original-message ingestion path was tested.
+
+### 5.3 Build the Stalwart test-mailbox seeding utility
+
+Implement a repeatable command-line utility that takes the prepared source mapping and original Enron message files and imports them into a dedicated, isolated Stalwart test environment. The importer must:
+
+- Create or target an explicitly configured test account and mailbox; never target a production mailbox by default.
+- Preserve each original RFC 5322/MIME message as faithfully as the supported Stalwart import interface allows.
+- Use Stalwart's supported JMAP `Email/import` flow (upload the raw message as a blob, then import it into the target mailbox) or another documented supported import mechanism. Do not use SMTP delivery for bulk seeding.
+- Disable outbound delivery in the test environment as an additional safeguard.
+- Be idempotent: rerunning the same seed manifest must not create duplicate messages. Use source hashes and persisted mappings to detect prior imports.
+- Support incremental/resumable batches, dry-run mode, configurable batch size, rate limiting, and clear error reporting.
+- Record the returned Stalwart email ID and source-to-Stalwart mapping for every imported message.
+- Preserve source mailbox identity. Initially seed one EnronQA user's mailbox for the pilot; later expand to several isolated test accounts/mailboxes to validate tenant isolation.
+- Never import EnronQA questions, gold answers, rationales, or benchmark annotations into Stalwart.
+
+Suggested CLI shape (final flags should follow the actual Stalwart/JMAP client implementation):
+
+```bash
+# Prepare the EnronQA dataset and query files
+rosalind-eval dataset prepare-enronqa --output datasets/prepared/enronqa-v1
+
+# Match prepared documents to original Enron EML messages
+rosalind-eval dataset match-enron-source \
+  --dataset datasets/prepared/enronqa-v1 \
+  --raw-corpus /path/to/raw-enron
+
+# Preview the import without changing Stalwart
+rosalind-eval stalwart seed \
+  --mapping datasets/prepared/enronqa-v1/source-mapping.csv \
+  --mailbox enronqa-test \
+  --dry-run
+
+# Seed original messages into the isolated Stalwart test mailbox
+rosalind-eval stalwart seed \
+  --mapping datasets/prepared/enronqa-v1/source-mapping.csv \
+  --mailbox enronqa-test \
+  --batch-size 100
+```
+
+The seeding utility populates Stalwart only. Rosalind must then discover and ingest the messages through its normal synchronization/ingestion workflow.
+
+### 5.4 Select corpus milestones
+
+Start with one EnronQA user and approximately 100–500 matched original messages. This is the end-to-end pilot. After source matching, Stalwart import, Rosalind ingestion, and MCP retrieval all work, expand to multiple users and larger corpus sizes.
 
 | Milestone | Approximate message count | Purpose |
 |---|---:|---|
+| Pilot | 100–500 | Validate source matching, seeding, ingestion, and end-to-end retrieval |
 | Small | 1,000 | Pipeline smoke tests and schema validation |
 | Medium | 10,000 | Retrieval relevance and filter tests |
 | Large | 50,000+ | Scale, latency, and resource tests |
-| Full snapshot | Representative full mailbox | Final realistic evaluation |
+| Full selected corpus | As available | Final benchmark at representative scale |
 
-These are progressive targets. Use the available mailbox size and infrastructure capacity to determine the actual final corpus size.
+The full EnronQA email set can be used as the broader benchmark corpus once import and infrastructure capacity have been established. Do not seed all available mailboxes at once.
 
-### 5.2 Ensure corpus diversity
+### 5.5 Ensure corpus diversity
 
 Record coverage for at least the following characteristics:
 
@@ -218,7 +315,7 @@ Record coverage for at least the following characteristics:
 
 Use synthetic fixtures only to cover edge cases that do not occur in the real corpus. Keep synthetic fixtures identifiable so they are not confused with real mailbox data.
 
-### 5.3 Capture a corpus manifest
+### 5.6 Capture a corpus manifest
 
 For each snapshot, generate a manifest containing at least:
 
@@ -235,7 +332,7 @@ For each snapshot, generate a manifest containing at least:
 
 Do not place message bodies, credentials, or access tokens in the manifest.
 
-### 5.4 Validate ingestion
+### 5.7 Validate ingestion
 
 Run the normal Rosalind ingestion pipeline against the snapshot and validate:
 
@@ -255,11 +352,14 @@ Run the normal Rosalind ingestion pipeline against the snapshot and validate:
 
 Produce an ingestion validation report with counts, exceptions, and a sample of record-level mismatches.
 
-### 5.5 Acceptance criteria for Workstream A
+### 5.8 Acceptance criteria for Workstream A
 
-- The corpus snapshot is reproducible and has a manifest.
-- The normal ingestion pipeline can import it without manual database edits.
-- Source/import count differences are fully explained.
+- EnronQA preparation is reproducible and produces a versioned manifest, deduplicated document list, and separate development/test query files.
+- Raw-source matching reports matched, unmatched, and ambiguous EnronQA documents; no missing original messages are silently replaced with reconstructed EML.
+- The seeding utility can dry-run, import, resume, and safely repeat a seed operation without creating duplicates.
+- A pilot corpus is imported into an isolated Stalwart test mailbox without SMTP delivery or production mailbox access.
+- The normal Rosalind ingestion pipeline can import it without manual database edits.
+- Source/Stalwart/Rosalind count differences are fully explained.
 - Idempotency has been demonstrated.
 - Metadata, message content, threading, and chunk traceability checks pass for the agreed sample and aggregate checks.
 - Failed or skipped messages are observable rather than silently discarded.
@@ -356,11 +456,19 @@ The exact required fields should follow the current Rosalind MCP contract. Optio
 
 ---
 
-## 7. Workstream C — Retrieval benchmark and relevance judgements
+## 7. Workstream C — EnronQA retrieval benchmark and relevance judgements
 
-### 7.1 Build a query set
+### 7.1 Use EnronQA as the first retrieval benchmark
 
-Start with 50–100 queries. Each query should have a stable ID, query text, intended scenario, and relevant filters. Include a mixture of:
+Start with EnronQA's existing questions rather than writing the entire query set manually. Prepare the email corpus once, then use its development split for initial evaluation and retrieval tuning. Keep its test split held out for final measurements. Preserve the association between each question, its EnronQA mailbox/user, and its expected source email.
+
+Before running queries, verify that each gold source email has been matched to an original Enron message, imported into Stalwart, ingested by Rosalind, and mapped to a Rosalind `resource_id`. Report unmatched or un-ingested gold documents separately; do not count them as retrieval misses without distinguishing the upstream data failure.
+
+EnronQA may provide multiple questions or rephrasings associated with an email. Keep these relationships in the query metadata. Avoid treating near-identical rephrasings as independent evidence of broad generalization when reporting aggregate scores.
+
+### 7.2 Add a small project-specific query set
+
+Supplement EnronQA with 50–100 manually written queries for cases that the public dataset does not adequately cover: filters, multilingual messages, threads, long conversations, attachment metadata, negative queries, and more natural paraphrases. These queries should have manually reviewed qrels. Include a mixture of:
 
 - Exact keyword queries.
 - Subject searches.
@@ -376,9 +484,13 @@ Start with 50–100 queries. Each query should have a stable ID, query text, int
 
 Queries should reflect plausible user information needs, not only terms copied from the email text. Avoid constructing every query from a single obvious word in the target email; that makes the benchmark artificially easy.
 
-### 7.2 Create qrels (relevance judgements)
+### 7.3 Create qrels (relevance judgements)
 
-For each query, label candidate emails using a four-grade scale:
+Treat each EnronQA source email associated with a question as a **known-positive target**, not automatically as an exhaustive list of every relevant email in that mailbox. Mark the associated source email as relevant after verifying the source-to-Rosalind mapping. Do not mark every other email as irrelevant unless it has actually been judged.
+
+For this initial single-target subset, report Hit@K and reciprocal rank/MRR against the known-positive target. Do not describe those numbers as exhaustive Recall@K or Precision@K unless the qrels have been expanded through pooling and relevance assessment. To calculate graded nDCG and meaningful Precision/Recall, judge a candidate pool containing the union of results from the retrieval configurations being compared, plus the known EnronQA target.
+
+For each judged query-document pair, use a four-grade scale:
 
 | Grade | Meaning |
 |---:|---|
@@ -391,7 +503,7 @@ Judgements should be at the email/resource level for user-facing evaluation. If 
 
 Create qrels using a documented review process. For ambiguous queries, record a short rationale. For high-impact benchmark queries, consider independent review by a second person and resolve disagreements.
 
-### 7.3 Prevent evaluation leakage
+### 7.4 Prevent evaluation leakage
 
 Split the query set into:
 
@@ -400,7 +512,7 @@ Split the query set into:
 
 Keep the corpus snapshot fixed while comparing retrieval configurations. If the corpus changes, generate a new benchmark run linked to the new snapshot and reassess the qrels.
 
-### 7.4 TREC-compatible files
+### 7.5 TREC-compatible files
 
 Use standard information-retrieval artefacts:
 
@@ -409,7 +521,7 @@ Use standard information-retrieval artefacts:
 
 Use a stable pseudonymous email/resource identifier in benchmark files. Keep the mapping to real Rosalind resource IDs in protected local storage if needed.
 
-### 7.5 Retrieval metrics
+### 7.6 Retrieval metrics
 
 Use `ir-measures` for standard ranking metrics where possible.
 
@@ -434,14 +546,15 @@ Also report diagnostics not captured by the headline metrics:
 - Query failures and timeouts.
 - Search mode and applied filters.
 
-### 7.6 Evidence@10
+### 7.7 Evidence@10
 
 Define an explicit operational definition before using this metric. A practical first definition is the proportion of benchmark queries for which the top ten results contain at least one email judged relevant at grade 2 or 3. If the project needs a stronger evidence-sufficiency measure, define the minimum number or diversity of supporting emails per query and report that separately. Do not use the name without documenting the definition.
 
-### 7.7 Acceptance criteria for Workstream C
+### 7.8 Acceptance criteria for Workstream C
 
-- At least 50 labelled queries exist for the initial baseline.
-- Each query has documented relevance judgements or an explicit no-relevant-result judgement.
+- EnronQA development and test queries are prepared with stable IDs and mailbox/source-email associations.
+- Every evaluated EnronQA gold document is mapped to a Rosalind resource ID, or is explicitly recorded as unavailable before retrieval.
+- At least 50 additional project-specific queries have documented relevance judgements or an explicit no-relevant-result judgement.
 - Development and held-out test sets are separate.
 - The harness produces valid TREC run files and qrels.
 - Metrics are reproducible from saved run files and qrels.
@@ -628,26 +741,27 @@ The report should include:
 
 The work should proceed in the following order. Do not optimize retrieval before verifying ingestion and the MCP contract.
 
-### Milestone 1 — Reproducible Stalwart corpus
+### Milestone 1 — EnronQA preparation and Stalwart seeding utility
 
 **Tasks**
 
-- Choose a dedicated test account or mailbox snapshot.
-- Define how to extract or snapshot the source mailbox without modifying the original.
-- Generate a corpus manifest.
-- Import via the normal Rosalind ingestion path.
-- Implement source-versus-import validation.
-- Verify idempotency and chunk traceability.
+- Download and inspect EnronQA; record the dataset revision, schema, split sizes, unique documents, and duplicates.
+- Prepare a deduplicated email-document corpus and separate development/test query files.
+- Match EnronQA `(user, path)` records to original messages in the raw Enron corpus and report match coverage.
+- Implement an idempotent, resumable seeding utility using Stalwart's supported import interface, targeting only an isolated test mailbox/account.
+- Seed a pilot of 100–500 original messages from one EnronQA user.
+- Run Rosalind's normal ingestion process and validate source-to-Stalwart-to-Rosalind mappings.
 
 **Deliverables**
 
-- Controlled corpus snapshot.
-- Versioned manifest.
-- Ingestion validation command and report.
+- Versioned EnronQA preparation output and manifest.
+- Source matching report and source-to-Stalwart/Rosalind mapping.
+- Stalwart test-mailbox seeding CLI.
+- Ingestion validation report for the pilot corpus.
 
 **Exit criteria**
 
-The source mailbox and Rosalind corpus reconcile, and any exclusions or errors are explained.
+A pilot set of original messages is reproducibly seeded into Stalwart, ingested by Rosalind, and mapped to stable Rosalind resource IDs. Benchmark annotations remain outside the searchable corpus.
 
 ### Milestone 2 — MCP integration test suite
 
@@ -668,13 +782,14 @@ The source mailbox and Rosalind corpus reconcile, and any exclusions or errors a
 
 The client-facing MCP contract behaves as expected, including negative authorization cases.
 
-### Milestone 3 — Retrieval benchmark baseline
+### Milestone 3 — EnronQA retrieval benchmark baseline
 
 **Tasks**
 
-- Write 50–100 representative queries.
-- Identify candidate relevant emails and create graded qrels.
-- Split development and held-out test queries.
+- Execute EnronQA development queries through the MCP `search_emails` tool, scoped to the corresponding EnronQA test mailbox/user.
+- Map expected source emails to Rosalind resource IDs and generate initial qrels.
+- Add a small manually reviewed query/qrels set for Rosalind-specific scenarios not covered by EnronQA.
+- Keep EnronQA test queries held out from parameter tuning.
 - Implement MCP-based benchmark execution.
 - Export TREC run files.
 - Calculate Recall@K, Precision@K, MRR, and nDCG using `ir-measures`.
@@ -682,13 +797,14 @@ The client-facing MCP contract behaves as expected, including negative authoriza
 
 **Deliverables**
 
-- Query dataset and qrels.
+- Prepared EnronQA query dataset and qrels.
+- Supplementary Rosalind-specific query dataset and qrels.
 - Benchmark runner.
 - Baseline run files, metrics, and report.
 
 **Exit criteria**
 
-A benchmark run is repeatable and provides interpretable quality metrics.
+A benchmark run is repeatable, EnronQA source-email labels resolve to the imported corpus, and the report provides interpretable quality metrics.
 
 ### Milestone 4 — Retrieval experiments
 
@@ -736,13 +852,16 @@ The system has measured behaviour at representative mailbox scale, and critical 
 
 Resolve these decisions first; keep the rest of the plan stable until evidence suggests a change is needed.
 
-1. **Corpus source:** Which Stalwart account or mailbox snapshot will be used? Prefer a dedicated test account populated from a controlled real-mailbox snapshot.
-2. **Isolation:** Will ingestion and evaluation run against a separate Rosalind test deployment/database, or a dedicated isolated tenant in the existing environment? Prefer separate test infrastructure where feasible.
-3. **Snapshot mechanism:** Which supported Stalwart/JMAP/IMAP export or sync mechanism will produce the snapshot? Use the method closest to production ingestion.
-4. **MCP test identity:** Which dedicated OAuth client and test account will the harness use? Do not reuse a human's long-lived interactive token for automated tests.
-5. **Retrieval modes:** Which modes are currently implemented and exposed by `search_emails`? Benchmark only those confirmed by the implementation and `mode_effective` response.
-6. **Evaluation unit:** Use email/resource IDs as the primary judged document; retain chunk-level diagnostics to understand chunk retrieval behaviour.
-7. **Data retention:** Where will raw snapshots, snippets, and benchmark outputs live, who can access them, and when will they be deleted?
+1. **EnronQA revision and access method:** Which Hugging Face dataset revision will be pinned? Record the revision and checksums so future runs use the same source.
+2. **Raw Enron source:** Which raw Enron corpus distribution will be used to locate original messages corresponding to EnronQA `user`/`path` records? Confirm format, provenance, and licence.
+3. **Source matching policy:** What constitutes an unambiguous match between an EnronQA cleaned email and an original message? Record unmatched/ambiguous records; do not fabricate original messages.
+4. **Stalwart isolation:** Which dedicated test instance, account(s), and mailbox(es) will receive seeded messages? Never default to production.
+5. **Seeding interface:** Use Stalwart JMAP `Email/import` or another supported import API. Confirm the exact API/version and authentication requirements before implementing the importer.
+6. **Tenant mapping:** Initially map one EnronQA user to one isolated Rosalind test account/mailbox; expand to several users to test tenant isolation.
+7. **MCP test identity:** Which dedicated OAuth client and test account will the harness use? Do not reuse a human's long-lived interactive token for automated tests.
+8. **Retrieval modes:** Which modes are currently implemented and exposed by `search_emails`? Benchmark only those confirmed by the implementation and `mode_effective` response.
+9. **Evaluation unit:** Use email/resource IDs as the primary judged document; retain chunk-level diagnostics to understand chunk retrieval behaviour.
+10. **Data retention:** Where will raw snapshots, snippets, and benchmark outputs live, who can access them, and when will they be deleted?
 
 ---
 
@@ -750,11 +869,14 @@ Resolve these decisions first; keep the rest of the plan stable until evidence s
 
 The first useful version of the evaluation pipeline is complete when:
 
-- A real Stalwart mailbox snapshot can be imported through Rosalind's normal ingestion pipeline.
-- The corpus has a manifest and passes ingestion validation.
+- EnronQA is pinned, prepared, deduplicated, and accompanied by a manifest and separate development/test query files.
+- A source-matching utility maps EnronQA email records to original raw Enron messages and reports match coverage.
+- An idempotent seeding utility imports a pilot set of original messages into an isolated Stalwart test mailbox.
+- Rosalind ingests those messages through its normal pipeline, and source-to-Stalwart-to-Rosalind mappings are validated.
 - A Python MCP client can discover and invoke `search_emails` and `get_email` without a generative model.
 - MCP functional, filter, pagination, and basic authorization tests run automatically.
-- There are at least 50 labelled retrieval queries with documented qrels.
+- EnronQA development queries can be executed against the corresponding imported mailbox, with gold source emails mapped to Rosalind resource IDs.
+- A supplementary set of at least 50 project-specific labelled queries has documented qrels.
 - The harness exports TREC run files and computes Recall@K, Precision@K, MRR, and nDCG.
 - A baseline report is generated and can be reproduced from saved artefacts.
 - Sensitive corpus data and credentials are kept out of source control and external evaluation services.
