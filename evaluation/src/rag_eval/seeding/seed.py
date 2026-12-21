@@ -6,9 +6,14 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from rag_eval.corpus.match import read_mapping, write_mapping
+from rag_eval.corpus.match import read_mapping
 from rag_eval.io import stable_id
 from rag_eval.seeding.jmap import JmapClient, JmapError
+from rag_eval.state import (
+    empty_identifier,
+    read_identifiers,
+    write_identifiers,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +39,7 @@ def _safe_source(raw_corpus: Path, raw_path: str) -> Path:
 
 def seed_stalwart(
     mapping_path: Path,
+    state_path: Path,
     raw_corpus: Path,
     client: JmapClient,
     *,
@@ -42,7 +48,8 @@ def seed_stalwart(
     batch_size: int = 100,
     delay_seconds: float = 0.0,
 ) -> SeedResult:
-    rows = read_mapping(mapping_path)
+    mapping_rows = read_mapping(mapping_path)
+    identifiers = read_identifiers(state_path)
     mailbox_id = client.mailbox_id()
     counts = {
         "imported": 0,
@@ -53,16 +60,18 @@ def seed_stalwart(
     }
     processed = 0
 
-    for row in rows:
-        if row.get("user") != source_user:
+    for mapping in mapping_rows:
+        if mapping.get("user") != source_user:
             continue
-        if row.get("match_status") != "matched":
+        if mapping.get("match_status") != "matched":
             continue
+        document_id = mapping["document_id"]
+        row = identifiers.setdefault(document_id, empty_identifier(document_id))
         if row.get("stalwart_email_id"):
             counts["skipped"] += 1
             continue
 
-        keyword = seed_keyword(row["document_id"])
+        keyword = seed_keyword(document_id)
         try:
             existing = client.find_by_keyword(mailbox_id, keyword)
             if existing:
@@ -75,7 +84,7 @@ def seed_stalwart(
                 counts["would_import"] += 1
                 row["seed_status"] = "would_import"
             else:
-                source = _safe_source(raw_corpus, row["raw_path"])
+                source = _safe_source(raw_corpus, mapping["raw_path"])
                 email_id = client.import_message(
                     mailbox_id, keyword, source.read_bytes()
                 )
@@ -90,11 +99,11 @@ def seed_stalwart(
 
         processed += 1
         if not dry_run and batch_size > 0 and processed % batch_size == 0:
-            write_mapping(mapping_path, rows)
+            write_identifiers(state_path, identifiers)
         if delay_seconds > 0 and not dry_run and row.get("seed_status") == "imported":
             time.sleep(delay_seconds)
 
     if not dry_run:
-        write_mapping(mapping_path, rows)
+        write_identifiers(state_path, identifiers)
 
     return SeedResult(**counts)

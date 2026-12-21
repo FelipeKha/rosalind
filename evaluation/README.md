@@ -2,12 +2,13 @@
 
 A standalone black-box evaluator for Rosalind's email retrieval. It prepares
 EnronQA queries, seeds matched original messages into isolated Stalwart
-mailboxes, runs queries through the public MCP `search_emails` tool, and scores
-the returned email containing the EnronQA target.
+mailboxes, triggers normal Rosalind ingestion through existing control-plane
+APIs, resolves resource IDs through a read-only diagnostic query, runs queries
+through MCP `search_emails`, and scores the target email.
 
-It does not import Rosalind modules, query the Rosalind database, or implement
-retrieval. Real EnronQA input and generated artefacts are private and must not
-be committed.
+It does not import Rosalind modules, implement retrieval, or query message
+content. Real EnronQA input, identifier state, and generated artefacts are
+private and must not be committed.
 
 ## Setup
 
@@ -16,10 +17,44 @@ cd evaluation
 uv sync
 ```
 
-## Prepare EnronQA
+## One-command evaluation
 
-The imported dataset lives at `evaluation/datasets/raw/enronqa/`. Preparation
-reads it without modifying it:
+Copy `config/evaluate.example.toml` and configure one isolated account. Set the
+environment variables named by `password_env`, `token_env`, and
+`database_url_env`.
+
+```bash
+uv run rag-eval evaluate \
+  --config config/evaluate.toml \
+  --dataset datasets/prepared/enronqa \
+  --enronqa-input datasets/raw/enronqa \
+  --raw-corpus /private/path/to/enron/maildir \
+  --source-user phanis-s \
+  --split dev \
+  --run-dir runs/dev-phanis-s-hybrid
+```
+
+The command:
+
+1. Prepares the local dataset if it is missing.
+2. Matches EnronQA records to original RFC 5322 files if no mapping exists.
+3. Imports missing messages into Stalwart through JMAP.
+4. Calls the existing control-plane ingestion and sync endpoints.
+5. Polls a read-only diagnostic query until every seeded message is ready.
+6. Runs MCP search for the selected mailbox and split.
+7. Scores the saved run and writes the report.
+
+It stops before retrieval when seeding fails, ingestion preparation fails, a
+message has a terminal ingestion state, or the readiness timeout expires. A
+partially written run directory is never reused.
+
+The diagnostic database role must be read-only. Its query selects identifiers
+and processing states only, never subjects, bodies, senders, recipients, or
+attachment text.
+
+## Individual stages
+
+Preparation reads the imported dataset without modifying it:
 
 ```bash
 uv run rag-eval prepare-enronqa \
@@ -28,124 +63,73 @@ uv run rag-eval prepare-enronqa \
   --splits dev,test
 ```
 
-This writes:
+`documents.jsonl` deduplicates emails repeated across splits;
+`queries.jsonl` and `qrels.tsv` retain split and target associations. Answers
+and rationales are not copied. Train is excluded by default.
 
-```text
-datasets/prepared/enronqa/
-  manifest.json
-  documents.jsonl
-  queries.jsonl
-  qrels.tsv
-  preparation-report.json
-```
-
-The same email appearing in `dev` and `test` is stored once. Queries retain
-their split and target document. Answers and rationales are not copied. Train
-is excluded by default.
-
-## Match original messages
-
-EnronQA's `email` field is cleaned text, not an original RFC 5322 message. To
-run the real ingestion path, provide the raw Enron archive:
+Match against original messages:
 
 ```bash
 uv run rag-eval match-sources \
   --dataset datasets/prepared/enronqa \
-  --raw-corpus /private/path/to/enron/maildir \
-  --output datasets/prepared/enronqa/source-mapping.csv
+  --raw-corpus /private/path/to/enron/maildir
 ```
 
-Matching uses the EnronQA mailbox path, then checks token overlap against the
-original message. A document is `matched` only when the candidate is unique and
-passes the overlap threshold. Missing, ambiguous, and content-mismatched
-records are recorded rather than replaced with synthetic messages.
+This writes immutable match evidence to `source-mapping.csv`. Mutable IDs live
+separately in `identifiers.csv` and survive rematching.
 
-The mapping is also the private state file for seeding and ingestion. Do not
-commit it.
-
-## Seed Stalwart
-
-Copy `config/stalwart.example.toml` and set its environment variables in your
-shell. The target must be an isolated test instance with outbound delivery
-disabled. Do not point this at production.
+Seed one EnronQA user into its isolated Stalwart account:
 
 ```bash
 uv run rag-eval seed \
   --mapping datasets/prepared/enronqa/source-mapping.csv \
+  --state datasets/prepared/enronqa/identifiers.csv \
   --raw-corpus /private/path/to/enron/maildir \
   --source-user phanis-s \
-  --config config/stalwart.toml \
+  --config config/evaluate.toml \
   --dry-run
 ```
 
-Remove `--dry-run` to import. One EnronQA user maps to one isolated Stalwart
-account/mailbox, so `--source-user` is required. Seed multiple users by using
-separate test accounts and mailboxes, not by putting them in one mailbox.
+Remove `--dry-run` to import. Messages use JMAP blob upload and
+`Email/import`, never SMTP. A stable mailbox keyword makes retries idempotent.
 
-Messages are imported with JMAP blob upload and `Email/import`, never SMTP.
-Each imported email carries a stable `rosalind-seed-…` keyword. A resumed run
-queries for that keyword before uploading, so a lost response does not create a
-duplicate. The returned Stalwart email ID is saved in the mapping after every
-batch.
-
-## Ingest and attach resource IDs
-
-Run Rosalind's normal ingestion for the mailbox. After ingestion, obtain the
-source-to-Rosalind IDs from read-only ingestion diagnostics and write a private
-CSV with `document_id` or `stalwart_email_id` and `resource_id` columns:
-
-```csv
-document_id,resource_id
-d_...,...
-```
-
-Merge it into the mapping:
+If ingestion is started separately, resource IDs can be merged from a private
+CSV containing `document_id` or `stalwart_email_id` and `resource_id`:
 
 ```bash
 uv run rag-eval attach-resources \
-  --mapping datasets/prepared/enronqa/source-mapping.csv \
+  --state datasets/prepared/enronqa/identifiers.csv \
   --resources /private/path/to/resource-ids.csv
 ```
 
-The benchmark runner uses only these mapped IDs; it never reads the database.
-Queries whose target has no `resource_id` are recorded as unavailable rather
-than retrieval misses.
-
-## Run and score
-
-Copy `config/mcp.example.toml`, set the MCP URL and token environment variable,
-and use a token for the test account containing the selected EnronQA mailbox.
+Run and score separately when ingestion is managed outside `evaluate`:
 
 ```bash
 uv run rag-eval run \
-  --config config/mcp.toml \
+  --config config/evaluate.toml \
   --queries datasets/prepared/enronqa/queries.jsonl \
-  --mapping datasets/prepared/enronqa/source-mapping.csv \
+  --state datasets/prepared/enronqa/identifiers.csv \
   --mailbox phanis-s \
   --split dev \
-  --mode hybrid \
   --run-dir runs/dev-phanis-s-hybrid
-```
 
-Then score offline:
-
-```bash
 uv run rag-eval score \
   --run runs/dev-phanis-s-hybrid \
   --qrels datasets/prepared/enronqa/qrels.tsv \
   --queries datasets/prepared/enronqa/queries.jsonl
 ```
 
-A run directory contains the requested parameters, tool schemas, raw requests
-and responses, a TREC run, errors, metrics, and `report.md`. Responses contain
-real snippets and are sensitive; keep `runs/` private.
+## Output and metrics
+
+A run directory contains requested parameters, tool schemas, raw requests and
+responses, a TREC run, errors, metrics, and `report.md`. Responses contain real
+snippets and are sensitive.
 
 Scoring collapses chunk results to unique parent emails before ranking. It
-reports target rank, Hit@1, Hit@5, Hit@10, and MRR. EnronQA labels one known
-positive per query but does not establish that all other emails are irrelevant,
-so the report deliberately does not call these metrics Precision, Recall, or
-nDCG. Queries are averaged individually; per-mailbox and original/rephrased
-groups are reported separately.
+reports target rank, Hit@1, Hit@5, Hit@10, MRR, and original/rephrased groups.
+EnronQA identifies one known-positive target per query but does not establish
+that every other email is irrelevant, so these are not reported as Precision,
+Recall, or nDCG.
 
 ## Tests
 

@@ -22,10 +22,6 @@ MATCH_COLUMNS = [
     "match_method",
     "match_score",
     "reason",
-    "stalwart_email_id",
-    "seed_status",
-    "seed_error",
-    "resource_id",
 ]
 TOKEN_PATTERN = re.compile(r"[a-z0-9]+")
 MIN_CONTENT_OVERLAP = 0.35

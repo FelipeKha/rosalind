@@ -5,9 +5,10 @@ from pathlib import Path
 
 import httpx
 
-from rag_eval.corpus.match import MATCH_COLUMNS, read_mapping, write_mapping
+from rag_eval.corpus.match import MATCH_COLUMNS, write_mapping
 from rag_eval.seeding.jmap import JmapClient, JmapSettings
 from rag_eval.seeding.seed import seed_stalwart
+from rag_eval.state import read_identifiers, write_identifiers
 
 SESSION_URL = "https://stalwart.test/.well-known/jmap"
 API_URL = "https://stalwart.test/api"
@@ -31,6 +32,7 @@ def test_seed_is_resumable_and_uses_idempotency_keyword(tmp_path: Path) -> None:
         match_status="matched",
     )
     write_mapping(mapping, [row])
+    state = tmp_path / "identifiers.csv"
 
     imported: dict[str, str] = {}
     uploads: list[bytes] = []
@@ -79,24 +81,24 @@ def test_seed_is_resumable_and_uses_idempotency_keyword(tmp_path: Path) -> None:
     )
     with client:
         preview = seed_stalwart(
-            mapping, raw_root, client, source_user="alice", dry_run=True
+            mapping, state, raw_root, client, source_user="alice", dry_run=True
         )
         assert preview.would_import == 1
-        assert read_mapping(mapping)[0]["stalwart_email_id"] == ""
+        assert not state.exists()
 
         first = seed_stalwart(
-            mapping, raw_root, client, source_user="alice", batch_size=1
+            mapping, state, raw_root, client, source_user="alice", batch_size=1
         )
         assert first.imported == 1
-        assert read_mapping(mapping)[0]["stalwart_email_id"] == "email-1"
+        assert read_identifiers(state)["d_one"]["stalwart_email_id"] == "email-1"
         assert uploads == [raw_message]
 
-        rows = read_mapping(mapping)
-        rows[0]["stalwart_email_id"] = ""
-        rows[0]["seed_status"] = ""
-        write_mapping(mapping, rows)
-        retry = seed_stalwart(mapping, raw_root, client, source_user="alice")
+        rows = read_identifiers(state)
+        rows["d_one"]["stalwart_email_id"] = ""
+        rows["d_one"]["seed_status"] = ""
+        write_identifiers(state, rows)
+        retry = seed_stalwart(mapping, state, raw_root, client, source_user="alice")
         assert retry.existing == 1
         assert retry.imported == 0
-        assert read_mapping(mapping)[0]["stalwart_email_id"] == "email-1"
+        assert read_identifiers(state)["d_one"]["stalwart_email_id"] == "email-1"
         assert uploads == [raw_message]

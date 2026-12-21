@@ -10,14 +10,29 @@ from pathlib import Path
 from typing import Any
 
 from rag_eval.config import load_toml, secret
+from rag_eval.control_plane import (
+    ControlPlaneClient,
+    ControlPlaneError,
+    ControlPlaneSettings,
+)
 from rag_eval.corpus.match import match_sources
 from rag_eval.corpus.prepare import prepare_enronqa
 from rag_eval.corpus.resources import attach_resources
+from rag_eval.diagnostics import (
+    DiagnosticClient,
+    DiagnosticError,
+    DiagnosticSettings,
+)
 from rag_eval.mcp.client import McpSettings, open_connection
-from rag_eval.runs.execute import RunSettings, execute_run
+from rag_eval.orchestrate import (
+    IngestionError,
+    PipelineSettings,
+    execute_pipeline,
+)
+from rag_eval.runs.execute import RunResult, RunSettings, execute_run
 from rag_eval.runs.score import score_run
-from rag_eval.seeding.jmap import JmapClient, JmapSettings
-from rag_eval.seeding.seed import seed_stalwart
+from rag_eval.seeding.jmap import JmapClient, JmapError, JmapSettings
+from rag_eval.seeding.seed import SeedResult, seed_stalwart
 
 
 def _revision() -> str | None:
@@ -54,13 +69,34 @@ def _mcp_settings(section: dict[str, Any]) -> McpSettings:
     )
 
 
+def _control_plane_settings(section: dict[str, Any]) -> ControlPlaneSettings:
+    token = secret(section, "token_env")
+    if not token:
+        raise ValueError(
+            "configure control_plane.token_env with an environment variable"
+        )
+    return ControlPlaneSettings(
+        base_url=str(section["base_url"]),
+        bearer_token=token,
+        timeout=float(section.get("timeout_seconds", 30)),
+    )
+
+
+def _diagnostic_settings(section: dict[str, Any]) -> DiagnosticSettings:
+    database_url = secret(section, "database_url_env")
+    if not database_url:
+        raise ValueError(
+            "configure diagnostic.database_url_env with a read-only database URL"
+        )
+    return DiagnosticSettings(
+        database_url=database_url,
+        source_account_id=str(section["source_account_id"]),
+    )
+
+
 def _command_prepare(args: argparse.Namespace) -> int:
     splits = tuple(part.strip() for part in args.splits.split(",") if part.strip())
-    result = prepare_enronqa(
-        Path(args.input),
-        Path(args.output),
-        splits=splits,
-    )
+    result = prepare_enronqa(Path(args.input), Path(args.output), splits=splits)
     print(
         f"prepared {result.documents} documents and {result.queries} queries "
         f"({result.duplicate_documents} duplicate rows, "
@@ -85,8 +121,8 @@ def _command_match(args: argparse.Namespace) -> int:
 
 
 def _command_attach_resources(args: argparse.Namespace) -> int:
-    updated = attach_resources(Path(args.mapping), Path(args.resources))
-    print(f"attached resource_id to {updated} mapping rows")
+    updated = attach_resources(Path(args.state), Path(args.resources))
+    print(f"attached resource_id to {updated} identifier rows")
     return 0
 
 
@@ -96,6 +132,7 @@ def _command_seed(args: argparse.Namespace) -> int:
     with JmapClient(settings) as client:
         result = seed_stalwart(
             Path(args.mapping),
+            Path(args.state),
             Path(args.raw_corpus),
             client,
             source_user=args.source_user,
@@ -125,7 +162,7 @@ async def _execute(args: argparse.Namespace) -> None:
         result = await execute_run(
             connection,
             queries_path=Path(args.queries),
-            mapping_path=Path(args.mapping),
+            state_path=Path(args.state),
             run_dir=Path(args.run_dir),
             settings=run_settings,
             split=args.split,
@@ -162,6 +199,131 @@ def _command_score(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ensure_prepared(
+    dataset: Path, enronqa_input: Path | None, splits: tuple[str, ...]
+) -> None:
+    if all(
+        (dataset / name).is_file()
+        for name in ("documents.jsonl", "queries.jsonl", "qrels.tsv", "manifest.json")
+    ):
+        return
+    if enronqa_input is None:
+        raise ValueError(
+            "prepared dataset is missing; pass --enronqa-input to create it"
+        )
+    prepare_enronqa(enronqa_input, dataset, splits=splits)
+
+
+def _run_benchmark(
+    *,
+    mcp_settings: McpSettings,
+    queries: Path,
+    state: Path,
+    run_dir: Path,
+    run_settings: RunSettings,
+    split: str,
+    mailbox: str,
+    revision: str | None,
+    dataset_manifest: Path,
+) -> RunResult:
+    async def run() -> RunResult:
+        async with open_connection(mcp_settings) as connection:
+            return await execute_run(
+                connection,
+                queries_path=queries,
+                state_path=state,
+                run_dir=run_dir,
+                settings=run_settings,
+                split=split,
+                mailbox=mailbox,
+                metadata={
+                    "application_revision": revision or _revision(),
+                    "dataset_manifest": str(dataset_manifest),
+                },
+            )
+
+    return asyncio.run(run())
+
+
+def _command_evaluate(args: argparse.Namespace) -> int:
+    config = load_toml(Path(args.config))
+    dataset = Path(args.dataset)
+    splits = tuple(args.splits.split(","))
+    _ensure_prepared(
+        dataset,
+        Path(args.enronqa_input) if args.enronqa_input else None,
+        splits,
+    )
+    mapping = dataset / "source-mapping.csv"
+    if not mapping.is_file():
+        match_sources(dataset, Path(args.raw_corpus))
+    state = dataset / "identifiers.csv"
+    queries = dataset / "queries.jsonl"
+    qrels = dataset / "qrels.tsv"
+    run_dir = Path(args.run_dir)
+    run_settings = RunSettings(
+        mode=args.mode,
+        limit=args.limit,
+        depth=args.depth,
+        max_pages=args.max_pages,
+        tag=args.tag,
+    )
+    stalwart = _stalwart_settings(config["stalwart"])
+    mcp_settings = _mcp_settings(config["mcp"])
+    diagnostic = DiagnosticClient(_diagnostic_settings(config["diagnostic"]))
+    control_settings = _control_plane_settings(config["control_plane"])
+
+    def seed() -> SeedResult:
+        with JmapClient(stalwart) as client:
+            return seed_stalwart(
+                mapping,
+                state,
+                Path(args.raw_corpus),
+                client,
+                source_user=args.source_user,
+                batch_size=args.batch_size,
+                delay_seconds=args.delay_seconds,
+            )
+
+    def benchmark() -> RunResult:
+        return _run_benchmark(
+            mcp_settings=mcp_settings,
+            queries=queries,
+            state=state,
+            run_dir=run_dir,
+            run_settings=run_settings,
+            split=args.split,
+            mailbox=args.source_user,
+            revision=args.revision,
+            dataset_manifest=dataset / "manifest.json",
+        )
+
+    with ControlPlaneClient(control_settings) as control_plane:
+        result = execute_pipeline(
+            mapping_path=mapping,
+            state_path=state,
+            queries_path=queries,
+            qrels_path=qrels,
+            run_dir=run_dir,
+            settings=PipelineSettings(
+                source_user=args.source_user,
+                split=args.split,
+                ingestion_timeout_seconds=args.ingestion_timeout,
+                ingestion_prepare_timeout_seconds=args.preparation_timeout,
+                poll_seconds=args.poll_seconds,
+            ),
+            seed=seed,
+            control_plane=control_plane,
+            diagnostic=diagnostic,
+            benchmark=benchmark,
+        )
+    print(
+        f"status {result.status}; evaluated {result.score.evaluated} queries; "
+        f"report: {result.score.report_path}"
+    )
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="rag-eval")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -187,7 +349,7 @@ def _parser() -> argparse.ArgumentParser:
         "attach-resources",
         help="merge Rosalind resource IDs from an ingestion diagnostic CSV",
     )
-    resources.add_argument("--mapping", required=True, type=Path)
+    resources.add_argument("--state", required=True, type=Path)
     resources.add_argument("--resources", required=True, type=Path)
     resources.set_defaults(handler=_command_attach_resources)
 
@@ -195,12 +357,9 @@ def _parser() -> argparse.ArgumentParser:
         "seed", help="import matched originals into an isolated Stalwart mailbox"
     )
     seed.add_argument("--mapping", required=True, type=Path)
+    seed.add_argument("--state", required=True, type=Path)
     seed.add_argument("--raw-corpus", required=True, type=Path)
-    seed.add_argument(
-        "--source-user",
-        required=True,
-        help="EnronQA mailbox/user to import; one user per target account",
-    )
+    seed.add_argument("--source-user", required=True)
     seed.add_argument("--config", required=True, type=Path)
     seed.add_argument("--dry-run", action="store_true")
     seed.add_argument("--batch-size", type=int, default=100)
@@ -212,7 +371,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--config", required=True, type=Path)
     run.add_argument("--queries", required=True, type=Path)
-    run.add_argument("--mapping", required=True, type=Path)
+    run.add_argument("--state", required=True, type=Path)
     run.add_argument("--run-dir", required=True, type=Path)
     run.add_argument("--mode", default="hybrid")
     run.add_argument("--limit", type=int, default=25)
@@ -220,10 +379,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--max-pages", type=int, default=4)
     run.add_argument("--tag", default="rag-eval")
     run.add_argument("--split")
-    run.add_argument(
-        "--mailbox",
-        help="EnronQA source_user whose mailbox the authenticated account contains",
-    )
+    run.add_argument("--mailbox")
     run.add_argument("--max-queries", type=int)
     run.add_argument("--dataset-manifest", type=Path)
     run.add_argument("--revision")
@@ -236,6 +392,31 @@ def _parser() -> argparse.ArgumentParser:
     score.add_argument("--qrels", required=True, type=Path)
     score.add_argument("--queries", required=True, type=Path)
     score.set_defaults(handler=_command_score)
+
+    evaluate = subparsers.add_parser(
+        "evaluate",
+        help="seed, ingest, run, and score one EnronQA mailbox end to end",
+    )
+    evaluate.add_argument("--config", required=True, type=Path)
+    evaluate.add_argument("--dataset", required=True, type=Path)
+    evaluate.add_argument("--enronqa-input", type=Path)
+    evaluate.add_argument("--splits", default="dev,test")
+    evaluate.add_argument("--raw-corpus", required=True, type=Path)
+    evaluate.add_argument("--source-user", required=True)
+    evaluate.add_argument("--split", default="dev")
+    evaluate.add_argument("--run-dir", required=True, type=Path)
+    evaluate.add_argument("--mode", default="hybrid")
+    evaluate.add_argument("--limit", type=int, default=25)
+    evaluate.add_argument("--depth", type=int, default=20)
+    evaluate.add_argument("--max-pages", type=int, default=4)
+    evaluate.add_argument("--tag", default="rag-eval")
+    evaluate.add_argument("--batch-size", type=int, default=100)
+    evaluate.add_argument("--delay-seconds", type=float, default=0.0)
+    evaluate.add_argument("--ingestion-timeout", type=float, default=900.0)
+    evaluate.add_argument("--preparation-timeout", type=float, default=120.0)
+    evaluate.add_argument("--poll-seconds", type=float, default=10.0)
+    evaluate.add_argument("--revision")
+    evaluate.set_defaults(handler=_command_evaluate)
     return parser
 
 
@@ -244,7 +425,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.handler(args))
-    except (OSError, ValueError, KeyError) as exc:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        ControlPlaneError,
+        DiagnosticError,
+        IngestionError,
+        JmapError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

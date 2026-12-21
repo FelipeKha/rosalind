@@ -5,20 +5,25 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-from rag_eval.corpus.match import read_mapping, write_mapping
+from rag_eval.state import (
+    empty_identifier,
+    read_identifiers,
+    write_identifiers,
+)
 
 
-def attach_resources(mapping_path: Path, resources_path: Path) -> int:
-    """Merge a CSV keyed by document_id or stalwart_email_id into the mapping."""
+def attach_resources(state_path: Path, resources_path: Path) -> int:
+    """Merge resource IDs keyed by document_id or stalwart_email_id."""
 
     with resources_path.open(encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle)
-        if not reader.fieldnames or "resource_id" not in reader.fieldnames:
-            raise ValueError("resources CSV must have a resource_id column")
-        if not ({"document_id", "stalwart_email_id"} & set(reader.fieldnames)):
+        fieldnames = set(reader.fieldnames or [])
+        if not {"document_id", "stalwart_email_id"} & fieldnames:
             raise ValueError(
                 "resources CSV needs a document_id or stalwart_email_id column"
             )
+        if "resource_id" not in fieldnames:
+            raise ValueError("resources CSV must have a resource_id column")
         by_document: dict[str, str] = {}
         by_stalwart: dict[str, str] = {}
         for row in reader:
@@ -32,14 +37,17 @@ def attach_resources(mapping_path: Path, resources_path: Path) -> int:
             if stalwart_id:
                 by_stalwart[stalwart_id] = resource_id
 
-    rows = read_mapping(mapping_path)
+    identifiers = read_identifiers(state_path)
     updated = 0
-    for row in rows:
-        resource_id = by_document.get(row["document_id"]) or by_stalwart.get(
-            row.get("stalwart_email_id", "")
-        )
+    for document_id, resource_id in by_document.items():
+        row = identifiers.setdefault(document_id, empty_identifier(document_id))
+        row["resource_id"] = resource_id
+        updated += 1
+    for row in identifiers.values():
+        stalwart_id = row.get("stalwart_email_id", "")
+        resource_id = by_stalwart.get(stalwart_id)
         if resource_id and row.get("resource_id") != resource_id:
             row["resource_id"] = resource_id
             updated += 1
-    write_mapping(mapping_path, rows)
+    write_identifiers(state_path, identifiers)
     return updated

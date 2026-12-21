@@ -5,9 +5,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from rag_eval.corpus.match import MATCH_COLUMNS, write_mapping
 from rag_eval.io import iter_jsonl, write_jsonl
 from rag_eval.runs.execute import RunSettings, execute_run
+from rag_eval.state import write_identifiers
 
 
 class FakeConnection:
@@ -43,18 +43,22 @@ class FakeConnection:
 
 
 def test_run_pages_and_collapses_chunks_to_unique_emails(tmp_path: Path) -> None:
-    mapping = tmp_path / "mapping.csv"
-    rows = []
-    for index, resource in enumerate(("r1", "r2", "r3"), start=1):
-        row = {column: "" for column in MATCH_COLUMNS}
-        row.update(
-            document_id=f"d{index}",
-            match_status="matched",
-            resource_id=resource,
-            stalwart_email_id=f"s{index}",
-        )
-        rows.append(row)
-    write_mapping(mapping, rows)
+    state = tmp_path / "identifiers.csv"
+    write_identifiers(
+        state,
+        {
+            f"d{index}": {
+                "document_id": f"d{index}",
+                "stalwart_email_id": f"s{index}",
+                "resource_id": resource,
+                "seed_status": "imported",
+                "seed_error": "",
+                "ingestion_state": "ready",
+                "ingestion_error": "",
+            }
+            for index, resource in enumerate(("r1", "r2", "r3"), start=1)
+        },
+    )
 
     queries = tmp_path / "queries.jsonl"
     write_jsonl(
@@ -89,7 +93,7 @@ def test_run_pages_and_collapses_chunks_to_unique_emails(tmp_path: Path) -> None
         execute_run(
             connection,
             queries_path=queries,
-            mapping_path=mapping,
+            state_path=state,
             run_dir=run_dir,
             settings=RunSettings(depth=3, max_pages=3),
             metadata={"application_revision": "abc"},

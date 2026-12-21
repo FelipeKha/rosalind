@@ -1,0 +1,20 @@
+[stalwart]
+session_url = "https://stalwart-test.example/.well-known/jmap"
+mailbox = "enronqa-phanis-s"
+username = "eval-phanis-s@stalwart-test.example"
+password_env = "STALWART_EVAL_PASSWORD"
+
+[mcp]
+url = "https://mcp.rosalind.test/mcp"
+token_env = "ROSALIND_EVAL_MCP_TOKEN"
+timeout_seconds = 120
+
+[control_plane]
+base_url = "https://api.rosalind.test"
+# Token for the same isolated test account used by MCP.
+token_env = "ROSALIND_EVAL_CONTROL_TOKEN"
+
+[diagnostic]
+# Dedicated read-only role for this account's isolated data-environment database.
+database_url_env = "ROSALIND_EVAL_DIAGNOSTIC_READONLY_DATABASE_URL"
+source_account_id = "00000000-0000-0000-0000-000000000000"
