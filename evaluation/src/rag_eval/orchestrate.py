@@ -207,20 +207,22 @@ def execute_pipeline(
         )
 
     identifiers = read_identifiers(state_path)
-    mapped = [
-        row
-        for row in read_mapping(mapping_path)
-        if row.get("user") == settings.source_user
-        and row.get("match_status") == "matched"
-        and (
-            settings.selected_document_ids is None
-            or row["document_id"] in settings.selected_document_ids
-        )
-    ]
-    if not mapped:
-        raise ValueError(
-            f"no matched source messages for user {settings.source_user!r}"
-        )
+    if settings.selected_document_ids is not None:
+        expected_documents = sorted(settings.selected_document_ids)
+        if not expected_documents:
+            raise ValueError("the run selected no source documents")
+    else:
+        mapped = [
+            row
+            for row in read_mapping(mapping_path)
+            if row.get("user") == settings.source_user
+            and row.get("match_status") == "matched"
+        ]
+        if not mapped:
+            raise ValueError(
+                f"no matched source messages for user {settings.source_user!r}"
+            )
+        expected_documents = [row["document_id"] for row in mapped]
     selected_queries = [
         query
         for query in iter_jsonl(queries_path)
@@ -235,7 +237,6 @@ def execute_pipeline(
         raise ValueError(
             f"no queries for user {settings.source_user!r} in split {settings.split!r}"
         )
-    expected_documents = [row["document_id"] for row in mapped]
     for document_id in expected_documents:
         identifiers.setdefault(document_id, empty_identifier(document_id))
 

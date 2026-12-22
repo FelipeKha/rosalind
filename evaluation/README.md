@@ -1,7 +1,7 @@
 # Rosalind EnronQA retrieval evaluation
 
 A standalone black-box evaluator for Rosalind's email retrieval. It prepares
-EnronQA queries, seeds matched original messages into isolated Stalwart
+EnronQA queries, reconstructs or seeds messages into isolated Stalwart
 mailboxes, triggers normal Rosalind ingestion through existing control-plane
 APIs, resolves resource IDs through a read-only diagnostic query, runs queries
 through MCP `search_emails`, and scores the target email.
@@ -29,23 +29,41 @@ uv run rag-eval evaluate \
   --config config/evaluate.toml \
   --plan smoke \
   --dataset datasets/prepared/enronqa \
-  --enronqa-input datasets/raw/enronqa \
-  --raw-corpus /private/path/to/enron/maildir \
   --run-dir runs/smoke-phanis-s-1
 ```
 
 The command:
 
 1. Resolves the pinned plan to exactly one query and one known target email.
-2. Checks shared services. In explicit `runtime.mode = "local"`, it may invoke
+2. Materialises a deterministic RFC 5322 message from EnronQA, or reuses a
+   verified cached copy. Pass `--force-materialize` to regenerate it.
+3. Checks shared services. In explicit `runtime.mode = "local"`, it may invoke
    the repository's existing `just up` recipe and wait for readiness.
-3. Provisions or confirms the account's isolated mail environment through the
+4. Provisions or confirms the account's isolated mail environment through the
    existing control-plane API.
-4. Imports the one selected message through the shared JMAP gateway.
-5. Calls the existing control-plane ingestion and sync endpoints.
-6. Polls a read-only diagnostic query until the seeded message is ready.
-7. Runs only the selected query through MCP.
-8. Scores and writes the report plus a private progress/audit event log.
+5. Imports the one selected message through the shared JMAP gateway.
+6. Calls the existing control-plane ingestion and sync endpoints.
+7. Polls a read-only diagnostic query until the seeded message is ready.
+8. Runs only the selected query through MCP.
+9. Scores and writes the report plus a private progress/audit event log.
+
+Reconstructed messages are marked with provenance headers. They exercise the
+real ingestion path, but they are not original Enron MIME messages.
+
+Build cached messages for the whole dataset when needed:
+
+```bash
+uv run rag-eval materialize-messages \
+  --config config/evaluate.toml \
+  --dataset datasets/prepared/enronqa \
+  --all
+```
+
+The cache lives at `[messages].directory` and is ignored by Git. Metadata and
+file hashes are checked on reuse; corrupt entries are regenerated atomically.
+If a regenerated message differs from one already seeded for that document,
+seeding stops with a corpus-mismatch error instead of adding a second version
+to the mailbox.
 
 Progress is printed as stages run. Structured events are written to
 `<run-dir>/events.jsonl`; use `--quiet` for failures/final output only and

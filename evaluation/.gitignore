@@ -4,5 +4,6 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 datasets/prepared/
+datasets/generated/
 datasets/manifests/
 runs/

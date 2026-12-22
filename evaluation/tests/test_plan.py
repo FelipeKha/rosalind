@@ -36,6 +36,25 @@ def _prepare_plan_inputs(tmp_path: Path) -> Path:
         )
         rows.append(row)
     write_mapping(dataset / "source-mapping.csv", rows)
+    write_jsonl(
+        dataset / "documents.jsonl",
+        [
+            {
+                "document_id": "d1",
+                "mailbox": "alice",
+                "source_path": "alice/inbox/1.",
+                "content_sha256": "content-sha",
+                "email": "Subject: Test\nAlice evidence.",
+            },
+            {
+                "document_id": "d2",
+                "mailbox": "alice",
+                "source_path": "alice/inbox/2.",
+                "content_sha256": "other-sha",
+                "email": "Subject: Other\nEvidence.",
+            },
+        ],
+    )
     write_json(dataset / "manifest.json", {"version": 1})
     return dataset
 
@@ -52,7 +71,8 @@ def test_plan_pins_one_query_and_its_target(tmp_path: Path) -> None:
     assert plan == RunPlan("smoke", "dev", "alice", ("q1",), 1)
     resolved = resolve_plan(plan, dataset_dir=dataset)
     assert resolved.target_document_id == "d1"
-    assert resolved.target_raw_path == "maildir/alice/inbox/1."
+    assert resolved.message_source == "reconstructed-enronqa"
+    assert resolved.target_source_sha256 == "content-sha"
 
 
 def test_plan_rejects_unmatched_target(tmp_path: Path) -> None:
@@ -69,6 +89,6 @@ def test_plan_rejects_unmatched_target(tmp_path: Path) -> None:
             }
         ],
     )
-    plan = RunPlan("smoke", "dev", "alice", ("q2",), 1)
+    plan = RunPlan("smoke", "dev", "alice", ("q2",), 1, source="original-enron")
     with pytest.raises(ValueError, match="no matched original"):
         resolve_plan(plan, dataset_dir=dataset)

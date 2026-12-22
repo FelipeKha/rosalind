@@ -21,6 +21,9 @@ mailbox = "INBOX"
 url = "https://mcp.rosalind.test/mcp"
 timeout_seconds = 120
 
+[messages]
+directory = "../datasets/generated/enronqa-messages"
+
 [[accounts]]
 name = "phanis-s"
 enron_user = "phanis-s"
@@ -34,6 +37,7 @@ source_account_id = "00000000-0000-0000-0000-000000000000"
 
 [plans.smoke]
 id = "smoke-phanis-s-1"
+source = "reconstructed-enronqa"
 split = "dev"
 account = "phanis-s"
 # Target: phanis-s/sent_items/4. (document d_dad9ee062883915cdf9d)

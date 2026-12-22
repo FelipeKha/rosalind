@@ -14,6 +14,10 @@ IDENTIFIER_COLUMNS = [
     "resource_id",
     "seed_status",
     "seed_error",
+    "message_source",
+    "converter_version",
+    "source_sha256",
+    "generated_sha256",
     "ingestion_state",
     "ingestion_error",
 ]

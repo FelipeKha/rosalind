@@ -8,6 +8,7 @@ from pathlib import Path
 
 from rag_eval.corpus.match import read_mapping
 from rag_eval.io import iter_jsonl, sha256_file
+from rag_eval.messages import CONVERTER_VERSION, MESSAGE_SOURCE
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,6 +18,7 @@ class RunPlan:
     account: str
     query_ids: tuple[str, ...]
     emails: int
+    source: str = MESSAGE_SOURCE
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,13 +32,17 @@ class ResolvedPlan:
     target_source_sha256: str
     target_raw_path: str
     dataset_manifest_sha256: str
+    message_source: str
+    converter_version: str
 
     def as_json(self) -> dict[str, object]:
         return {
             "account": self.account,
             "dataset_manifest_sha256": self.dataset_manifest_sha256,
             "emails": self.emails,
+            "converter_version": self.converter_version,
             "id": self.id,
+            "message_source": self.message_source,
             "query_ids": list(self.query_ids),
             "split": self.split,
             "target_source_sha256": self.target_source_sha256,
@@ -55,6 +61,7 @@ def load_plan(path: Path) -> RunPlan:
             account=str(payload["account"]),
             query_ids=tuple(str(value) for value in payload["query_ids"]),
             emails=int(payload["emails"]),
+            source=str(payload.get("source", MESSAGE_SOURCE)),
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"invalid run plan in {path}: {exc}") from exc
@@ -94,20 +101,40 @@ def resolve_plan(
             f"the selected queries reference {len(targets)}"
         )
     target = next(iter(targets))
+    if plan.source not in (MESSAGE_SOURCE, "original-enron"):
+        raise ValueError(f"unsupported message source {plan.source!r}")
     if plan.emails != 1:
         raise ValueError(
             "this smoke implementation supports emails = 1 and no non-target fill"
         )
 
-    matches = {
-        row["document_id"]: row
-        for row in read_mapping(dataset_dir / "source-mapping.csv")
-    }
-    match = matches.get(target)
-    if match is None:
-        raise ValueError(f"target {target} has no source-matching record")
-    if match.get("match_status") != "matched" or not match.get("raw_path"):
-        raise ValueError(f"target {target} has no matched original message")
+    if plan.source == MESSAGE_SOURCE:
+        document = next(
+            (
+                row
+                for row in iter_jsonl(dataset_dir / "documents.jsonl")
+                if row.get("document_id") == target
+            ),
+            None,
+        )
+        if document is None:
+            raise ValueError(f"target {target} is not in documents.jsonl")
+        source_sha256 = str(document["content_sha256"])
+        raw_path = ""
+        converter_version = CONVERTER_VERSION
+    else:
+        matches = {
+            row["document_id"]: row
+            for row in read_mapping(dataset_dir / "source-mapping.csv")
+        }
+        match = matches.get(target)
+        if match is None:
+            raise ValueError(f"target {target} has no source-matching record")
+        if match.get("match_status") != "matched" or not match.get("raw_path"):
+            raise ValueError(f"target {target} has no matched original message")
+        source_sha256 = match.get("source_sha256", "")
+        raw_path = match["raw_path"]
+        converter_version = ""
 
     return ResolvedPlan(
         id=plan.id,
@@ -116,7 +143,9 @@ def resolve_plan(
         query_ids=plan.query_ids,
         emails=plan.emails,
         target_document_id=target,
-        target_source_sha256=match.get("source_sha256", ""),
-        target_raw_path=match["raw_path"],
+        target_source_sha256=source_sha256,
+        target_raw_path=raw_path,
         dataset_manifest_sha256=sha256_file(dataset_dir / "manifest.json"),
+        message_source=plan.source,
+        converter_version=converter_version,
     )

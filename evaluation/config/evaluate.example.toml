@@ -20,6 +20,10 @@ mailbox = "INBOX"
 url = "https://mcp.rosalind.test/mcp"
 timeout_seconds = 120
 
+[messages]
+# Relative paths resolve from the directory containing this config file.
+directory = "../datasets/generated/enronqa-messages"
+
 # One entry per isolated evaluation account.
 [[accounts]]
 name = "phanis-s"
@@ -33,6 +37,7 @@ source_account_id = "00000000-0000-0000-0000-000000000000"
 # Named plans are selected with `rag-eval evaluate --plan smoke`.
 [plans.smoke]
 id = "smoke-phanis-s-1"
+source = "reconstructed-enronqa"
 split = "dev"
 account = "phanis-s"
 query_ids = ["q_replace_with_explicit_query_id"]

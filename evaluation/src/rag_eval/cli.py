@@ -36,6 +36,12 @@ from rag_eval.diagnostics import (
 from rag_eval.events import EventLogger
 from rag_eval.io import write_json
 from rag_eval.mcp.client import McpSettings, open_connection
+from rag_eval.messages import (
+    CONVERTER_VERSION,
+    MESSAGE_SOURCE,
+    MaterializedMessage,
+    materialize_messages,
+)
 from rag_eval.orchestrate import (
     IngestionError,
     PipelineSettings,
@@ -49,7 +55,11 @@ from rag_eval.runtime import (
     ensure_shared_services,
 )
 from rag_eval.seeding.jmap import JmapClient, JmapError, JmapSettings
-from rag_eval.seeding.seed import SeedResult, seed_stalwart
+from rag_eval.seeding.seed import (
+    SeedResult,
+    seed_materialized,
+    seed_stalwart,
+)
 
 
 def _revision() -> str | None:
@@ -269,6 +279,7 @@ def _run_benchmark(
     query_ids: set[str] | None,
     revision: str | None,
     dataset_manifest: Path,
+    provenance: dict[str, str] | None = None,
 ) -> RunResult:
     async def run() -> RunResult:
         async with open_connection(mcp_settings) as connection:
@@ -285,10 +296,31 @@ def _run_benchmark(
                     "application_revision": revision or _revision(),
                     "dataset_manifest": str(dataset_manifest),
                     "event_log": "events.jsonl",
+                    **(provenance or {}),
                 },
             )
 
     return asyncio.run(run())
+
+
+def _command_materialize_messages(args: argparse.Namespace) -> int:
+    settings = load_settings(Path(args.config))
+    dataset = Path(args.dataset)
+    if not args.all and not args.document_id:
+        raise ValueError("pass --all or at least one --document-id")
+    result = materialize_messages(
+        dataset,
+        settings.messages_directory,
+        document_ids=None if args.all else set(args.document_id),
+        force=args.force,
+    )
+    print(
+        f"messages created {result.created}; reused {result.reused}; "
+        f"regenerated {result.regenerated}; failed {result.failed}"
+    )
+    for failure in result.failures:
+        print(f"{failure.document_id}: {failure.reason}", file=sys.stderr)
+    return 1 if result.failed else 0
 
 
 def _command_evaluate(args: argparse.Namespace) -> int:
@@ -313,11 +345,16 @@ def _command_evaluate(args: argparse.Namespace) -> int:
         tuple(args.splits.split(",")),
     )
     mapping = dataset / "source-mapping.csv"
-    if not mapping.is_file():
-        match_sources(dataset, Path(args.raw_corpus))
     state = dataset / "identifiers.csv"
     queries = dataset / "queries.jsonl"
     qrels = dataset / "qrels.tsv"
+    if planned.source != MESSAGE_SOURCE:
+        if not args.raw_corpus:
+            raise ValueError(
+                "--raw-corpus is required for original-enron message plans"
+            )
+        if not mapping.is_file():
+            match_sources(dataset, Path(args.raw_corpus))
 
     try:
         resolved = resolve_plan(planned, dataset_dir=dataset)
@@ -330,10 +367,52 @@ def _command_evaluate(args: argparse.Namespace) -> int:
             message=f"plan validation failed: {type(exc).__name__}",
         )
         raise
-    write_json(run_dir / "resolved-plan.json", resolved.as_json())
     source_user = resolved.account
     selected_document_ids = frozenset({resolved.target_document_id})
     selected_query_ids = frozenset(resolved.query_ids)
+    resolved_payload = resolved.as_json()
+    materialized: MaterializedMessage | None = None
+    if resolved.message_source == MESSAGE_SOURCE:
+        logger.emit(
+            "messages.materialize",
+            "started",
+            message="validating reconstructed EnronQA message cache",
+        )
+        outcome = materialize_messages(
+            dataset,
+            settings.messages_directory,
+            document_ids=set(selected_document_ids),
+            force=args.force_materialize,
+        )
+        if outcome.failed or not outcome.messages:
+            detail = "; ".join(
+                f"{failure.document_id}: {failure.reason}"
+                for failure in outcome.failures
+            )
+            logger.emit(
+                "messages.materialize",
+                "failed",
+                outcome="failed",
+                level="error",
+                message="could not materialize the selected message",
+            )
+            raise ValueError(f"message materialization failed: {detail}")
+        materialized = outcome.messages[0]
+        resolved_payload.update(
+            {
+                "converter_version": CONVERTER_VERSION,
+                "generated_message_sha256": materialized.generated_sha256,
+            }
+        )
+        logger.emit(
+            "messages.materialize",
+            "succeeded",
+            message=(
+                f"message ready ({outcome.created} created, {outcome.reused} reused, "
+                f"{outcome.regenerated} regenerated)"
+            ),
+        )
+    write_json(run_dir / "resolved-plan.json", resolved_payload)
     logger.emit(
         "plan.resolve",
         "succeeded",
@@ -366,6 +445,14 @@ def _command_evaluate(args: argparse.Namespace) -> int:
 
     def seed() -> SeedResult:
         with JmapClient(jmap) as client:
+            if materialized is not None:
+                return seed_materialized(
+                    [materialized],
+                    state,
+                    client,
+                    batch_size=args.batch_size,
+                    delay_seconds=args.delay_seconds,
+                )
             return seed_stalwart(
                 mapping,
                 state,
@@ -389,6 +476,15 @@ def _command_evaluate(args: argparse.Namespace) -> int:
             query_ids=set(selected_query_ids),
             revision=args.revision,
             dataset_manifest=dataset / "manifest.json",
+            provenance=(
+                {
+                    "converter_version": CONVERTER_VERSION,
+                    "generated_message_sha256": materialized.generated_sha256,
+                    "message_source": MESSAGE_SOURCE,
+                }
+                if materialized is not None
+                else None
+            ),
         )
 
     with ControlPlaneClient(control_settings) as control_plane:
@@ -529,6 +625,17 @@ def _parser() -> argparse.ArgumentParser:
     score.add_argument("--queries", required=True, type=Path)
     score.set_defaults(handler=_command_score)
 
+    materialize = subparsers.add_parser(
+        "materialize-messages",
+        help="build cached reconstructed RFC 5322 messages from EnronQA",
+    )
+    materialize.add_argument("--config", required=True, type=Path)
+    materialize.add_argument("--dataset", required=True, type=Path)
+    materialize.add_argument("--all", action="store_true")
+    materialize.add_argument("--document-id", action="append")
+    materialize.add_argument("--force", action="store_true")
+    materialize.set_defaults(handler=_command_materialize_messages)
+
     evaluate = subparsers.add_parser(
         "evaluate",
         help="seed, ingest, run, and score one named EnronQA plan end to end",
@@ -538,7 +645,8 @@ def _parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--dataset", required=True, type=Path)
     evaluate.add_argument("--enronqa-input", type=Path)
     evaluate.add_argument("--splits", default="dev,test")
-    evaluate.add_argument("--raw-corpus", required=True, type=Path)
+    evaluate.add_argument("--raw-corpus", type=Path)
+    evaluate.add_argument("--force-materialize", action="store_true")
     evaluate.add_argument("--run-dir", required=True, type=Path)
     evaluate.add_argument("--mode", default="hybrid")
     evaluate.add_argument("--limit", type=int, default=25)

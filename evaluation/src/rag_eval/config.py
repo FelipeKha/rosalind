@@ -32,6 +32,7 @@ class EvaluationSettings:
     jmap_mailbox: str
     mcp_url: str
     mcp_timeout: float
+    messages_directory: Path
     accounts: dict[str, AccountSettings]
     plans: dict[str, RunPlan]
 
@@ -71,6 +72,10 @@ def load_settings(path: Path) -> EvaluationSettings:
         control_plane = payload["control_plane"]
         jmap = payload["jmap"]
         mcp = payload["mcp"]
+        messages = payload.get("messages", {})
+        messages_path = Path(str(messages.get("directory", "messages")))
+        if not messages_path.is_absolute():
+            messages_path = (path.parent / messages_path).resolve()
         accounts: dict[str, AccountSettings] = {}
         for item in payload.get("accounts", []):
             account = AccountSettings(
@@ -103,6 +108,7 @@ def load_settings(path: Path) -> EvaluationSettings:
                 account=str(accounts[account_name].enron_user),
                 query_ids=tuple(str(value) for value in item["query_ids"]),
                 emails=int(item["emails"]),
+                source=str(item.get("source", "reconstructed-enronqa")),
             )
         return EvaluationSettings(
             runtime=runtime,
@@ -112,6 +118,7 @@ def load_settings(path: Path) -> EvaluationSettings:
             jmap_mailbox=str(jmap.get("mailbox", "INBOX")),
             mcp_url=str(mcp["url"]),
             mcp_timeout=float(mcp.get("timeout_seconds", 120)),
+            messages_directory=messages_path,
             accounts=accounts,
             plans=plans,
         )
